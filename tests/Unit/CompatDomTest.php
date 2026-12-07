@@ -11,7 +11,7 @@ use PHPUnit\Framework\TestCase;
 
 /**
  * Tests of the `compat/` `Dom\` polyfill (and of the native `Dom\` classes):
- * parsing a document that declares a legacy charset in its HTML, and serialising to a legacy charset.
+ * parsing a document that declares a legacy charset in its HTML or XML, and serialising to a legacy charset.
  */
 class CompatDomTest extends TestCase
 {
@@ -61,6 +61,28 @@ class CompatDomTest extends TestCase
     }
 
     /**
+     * Same as the HTML case, but with the legacy charset declared by the XML itself
+     * (e.g. a downloaded feed), decoded by the parser.
+     * The exact `characterSet` naming diverges between the native parser (canonical `Shift_JIS`)
+     * and the polyfill, so only the decoded content is asserted.
+     *
+     * @dataProvider provideLegacyCharsets
+     */
+    public function testCreateFromStringDecodesLegacyCharsetDeclaredInXml(string $charset, string $utf8, string $legacy): void
+    {
+        $document = \Dom\XMLDocument::createFromString(
+            <<<XML
+                <?xml version="1.0" encoding="$charset"?>
+                <rss><channel><item><title>$legacy</title></item></channel></rss>
+                XML,
+            \LIBXML_NOERROR
+        );
+        $element = $document->getElementsByTagName('title')->item(0);
+        self::assertInstanceOf(\Dom\Element::class, $element);
+        self::assertSame($utf8, $element->textContent);
+    }
+
+    /**
      * Serialisation of a document with a declared legacy charset never emits a lossy replacement character.
      * (The exact representation — legacy charset bytes or UTF-8 — is an implementation detail,
      * outside what we rely on, since we serialise UTF-8 documents.)
@@ -79,6 +101,47 @@ class CompatDomTest extends TestCase
         $html = $document->saveHTML($element);
         self::assertNotSame('', $html);
         self::assertStringNotContainsString("\xEF\xBF\xBD", $html); // No lossy replacement character
+    }
+
+    /**
+     * Same as the HTML case, but with the legacy charset declared by the XML itself.
+     */
+    public function testSaveXmlDeclaredLegacyCharsetAvoidsReplacementCharacter(): void
+    {
+        $document = \Dom\XMLDocument::createFromString(
+            <<<'XML'
+                <?xml version="1.0" encoding="windows-1251"?>
+                <rss><channel><item><title>Привет</title></item></channel></rss>
+                XML,
+            \LIBXML_NOERROR
+        );
+        $document->characterSet = 'windows-1251';
+        $element = $document->getElementsByTagName('title')->item(0);
+        self::assertInstanceOf(\Dom\Element::class, $element);
+        $xml = $document->saveXML($element);
+        self::assertNotSame('', $xml);
+        self::assertStringNotContainsString("\xEF\xBF\xBD", $xml); // No lossy replacement character
+    }
+
+    /**
+     * Consuming code sets `characterSet` to `UTF-8` right after `createFromString()`,
+     * to guarantee that a document declaring a legacy charset in its XML declaration is serialised as UTF-8.
+     */
+    public function testSaveXmlHonoursUtf8CharacterSetGuardForLegacyCharsetDeclaredInXml(): void
+    {
+        // Feed as cached after download, with "Día" in ISO-8859-1
+        $document = \Dom\XMLDocument::createFromString(
+            <<<XML
+                <?xml version="1.0" encoding="ISO-8859-1"?>
+                <rss><channel><item><title>D\xEDa</title><description>D\xEDa</description></item></channel></rss>
+                XML,
+            \LIBXML_NOERROR
+        );
+        $document->characterSet = 'UTF-8';
+        $element = $document->getElementsByTagName('title')->item(0);
+        self::assertInstanceOf(\Dom\Element::class, $element);
+        self::assertSame('Día', $element->textContent);
+        self::assertSame('<title>Día</title>', $document->saveXML($element));
     }
 
     /** @return \Generator<string,array{0:string,1:string}> document source, and its expected text content */
