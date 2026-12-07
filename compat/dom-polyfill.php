@@ -420,9 +420,10 @@ if (!defined('__PHPSTAN_RUNNING__') && class_exists(\DOMDocument::class, false))
 
         /**
          * Serialises using the `characterSet` encoding.
-         * @return string|false
+         * @return string|false (TODO: Update to that native type when dropping PHP 7.4)
          */
-        public function saveXML(?\DOMNode $node = null, ?int $options = null): string|false
+        #[\ReturnTypeWillChange]
+        public function saveXML(?\DOMNode $node = null, int $options = 0)
         {
             $encoding = $this->encoding;
             $charset = self::matchEncoding($this->characterSet) ?? '';
