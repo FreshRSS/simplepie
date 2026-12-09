@@ -224,4 +224,37 @@ class FileTest extends TestCase
         self::assertFalse($file->success);
         self::assertNull($file->resolvedUrl);
     }
+
+    /**
+     * An option refused by cURL, here a proxy address too long for libcurl, must cancel the request,
+     * instead of connecting directly to the URL.
+     */
+    public function testRequestIsCancelledWhenCurlRefusesAnOption(): void
+    {
+        if (!function_exists('curl_exec')) {
+            self::markTestSkipped('requires cURL');
+        }
+        $server = stream_socket_server('tcp://127.0.0.1:0');
+        self::assertIsResource($server);
+        $address = stream_socket_get_name($server, false);
+        self::assertIsString($address);
+
+        $file = new class ('http://' . $address . '/feed', 2, 0, [], 'SimplePie tests', false, [
+            CURLOPT_PROXY => str_repeat('a', 8000001) . '@192.0.2.1:3128',
+            CURLOPT_PROXYTYPE => CURLPROXY_HTTP,
+        ]) extends File {
+            /**
+             * @return array<string>
+             */
+            protected function get_curl_resolve_info(string $url)
+            {
+                return []; // Allowed, without CURLOPT_RESOLVE
+            }
+        };
+
+        self::assertFalse($file->success);
+        self::assertSame('cURL refused an option', $file->error);
+        self::assertFalse(@stream_socket_accept($server, 0), 'Direct connection to the URL');
+        fclose($server);
+    }
 }
