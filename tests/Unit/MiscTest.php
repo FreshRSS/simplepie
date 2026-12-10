@@ -818,4 +818,41 @@ class MiscTest extends TestCase
     {
         self::assertSame($expected, Misc::curl_options_for_origin($curlOptions, $fromUrl, $toUrl));
     }
+
+    /**
+     * @return array<array{string}>
+     */
+    public static function invalidIpv6HostProvider(): array
+    {
+        return [
+            ['//[.]'],
+            ['http://[1.2]/'],
+            ['//[::1:2:3:4:5:6:7:8:9]'],
+            ['http://[1:2:3:4:5:6:7:8:9::]/'],
+            ['http://[1::2:3:4:5:6:7:8:9]/'],
+        ];
+    }
+
+    /**
+     * @dataProvider invalidIpv6HostProvider
+     */
+    public function testAbsolutizeUrlInvalidIpv6Host(string $url): void
+    {
+        $absolute = Misc::absolutize_url($url, 'http://example.net/');
+        self::assertIsString($absolute);
+        self::assertStringNotContainsString('[', $absolute);
+    }
+
+    public function testAbsolutizeUrlValidIpv6Host(): void
+    {
+        self::assertSame('http://[::1]/a', Misc::absolutize_url('http://[::1]/a', 'http://example.net/'));
+        self::assertSame('http://[::ffff:1.2.3.4]/', Misc::absolutize_url('http://[::ffff:1.2.3.4]/', 'http://example.net/'));
+    }
+
+    public function testAbsolutizeUrlLongPercentEncoding(): void
+    {
+        // Long enough for PCRE to fail on the pattern normalising percent-encoded sequences
+        $url = 'http://example.net/' . str_repeat('%41', 200000);
+        self::assertSame($url, Misc::absolutize_url($url, 'http://example.net/'));
+    }
 }
