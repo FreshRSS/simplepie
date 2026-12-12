@@ -248,6 +248,12 @@ class File implements Response
                     if ($parser->parse()) {
                         $this->set_headers($parser->headers);
                         $this->body = $responseBody;
+                        // Some servers wrongly send the complete content as 206 Partial Content
+                        if ($this->status_code === 206 &&
+                            preg_match('#^bytes 0-(\d+)/(\d+)$#i', $this->get_header_line('content-range'), $matches) === 1 &&
+                            (int) $matches[1] + 1 === (int) $matches[2]) {
+                            $this->status_code = 200;
+                        }
                         // Handling of HTTP redirections:
                         $followLocation = $curl_options[CURLOPT_FOLLOWLOCATION] ?? null;
 
