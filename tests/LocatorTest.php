@@ -7,6 +7,7 @@ declare(strict_types=1);
 
 use PHPUnit\Framework\TestCase;
 use SimplePie\File;
+use SimplePie\HTTP\RawTextResponse;
 use SimplePie\Tests\Fixtures\FileMock;
 
 /**
@@ -102,12 +103,11 @@ class LocatorTest extends TestCase
      */
     public static function firefoxtests(): iterable
     {
-        $data = new SimplePie_File(dirname(__FILE__) . '/data/fftests.html');
-        $data->headers = ['content-type' => 'text/html'];
-        $data->method = SIMPLEPIE_FILE_SOURCE_REMOTE;
-        $data->url = 'http://example.com/';
+        $content = file_get_contents(__DIR__ . '/data/fftests.html') ?: '';
+        $url = 'http://example.com/';
+        $response = (new RawTextResponse($content, $url))->with_header('content-type', 'text/html');
 
-        yield [$data];
+        yield [File::fromResponse($response)];
     }
 
     /**
@@ -122,16 +122,16 @@ class LocatorTest extends TestCase
         $locator->set_registry($registry);
 
         $expected = [];
-        $document = new DOMDocument();
-        $document->loadHTML((string) $data->body);
-        $xpath = new DOMXPath($document);
+        $document = \Dom\HTMLDocument::createFromString((string) $data->body, LIBXML_NOERROR | \Dom\HTML_NO_DEFAULT_NS);
+        $xpath = new \Dom\XPath($document);
 
-        /** @var \DOMNodeList<\DOMElement> $queryResult */
         $queryResult = $xpath->query('//link');
 
         foreach ($queryResult as $element) {
-            /** @var \DOMElement $element */
-            $expected[] = 'http://example.com' . $element->getAttribute('href');
+            if (!$element instanceof \DOMElement && !$element instanceof \Dom\Element) {
+                continue;
+            }
+            $expected[] = 'http://example.com' . ($element->getAttribute('href') ?? '');
         }
         //$expected = SimplePie_Misc::get_element('link', $data->body);
 
