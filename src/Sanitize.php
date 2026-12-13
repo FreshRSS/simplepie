@@ -1205,11 +1205,9 @@ class Sanitize implements RegistryAware
      */
     private function is_placeholder_src(string $src): bool
     {
-        if ($src === '') {
-            return true;
-        }
-        return strpos($src, 'data:') === 0 &&
-            (strlen($src) < 128 || strpos($src, 'data:image/gif;base64,R0lGODlh') === 0);
+        return $src === '' ||
+            (strpos($src, 'data:') === 0 &&
+                (strlen($src) < 128 || strpos($src, 'data:image/gif;base64,R0lGODlh') === 0));
     }
 
     /**
@@ -1259,11 +1257,8 @@ class Sanitize implements RegistryAware
                 continue;
             }
             $w = (preg_match('/^(\d+)w$/', $descriptor, $m) === 1) ? (int)$m[1] : 0;
-            if ($descriptor === '') {
-                $x = 1.0;
-            } else {
-                $x = (preg_match('/^(\d+(?:\.\d+)?)x$/', $descriptor, $m) === 1) ? (float)$m[1] : 0.0;
-            }
+            $x = $descriptor === '' ? 1.0
+                : ((preg_match('/^(\d+(?:\.\d+)?)x$/', $descriptor, $m) === 1) ? (float)$m[1] : 0.0);
             $out[] = ['url' => $url, 'descriptor' => $descriptor, 'w' => $w, 'x' => $x];
         }
         return $out;
