@@ -1129,10 +1129,12 @@ class Sanitize implements RegistryAware
      * is the safest fallback by bandwidth and is never larger than what
      * `srcset` would have picked. This runs before `replace_urls()`, so that
      * `src` still goes through the normal single-URL pass afterwards.
+     *
+     * @param \DOMElement|\Dom\Element $element
      */
-    private function rewrite_img_srcset(\DOMElement $element): void
+    private function rewrite_img_srcset($element): void
     {
-        $entries = $this->parse_srcset($element->getAttribute('srcset'));
+        $entries = $this->parse_srcset($element->getAttribute('srcset') ?? '');
         if ($entries === []) {
             return;
         }
@@ -1146,7 +1148,7 @@ class Sanitize implements RegistryAware
             // instead of being kept with an `unsafe:` prefix: an entry the
             // browser must never pick has no reason to stay in the candidate
             // list, and unlike `src` the attribute tolerates being shorter.
-            if ($this->disallowed_uri_schemes !== [] && !$this->is_allowed_uri($element->tagName, 'srcset', $abs)) {
+            if ($this->disallowed_uri_schemes !== [] && !$this->is_allowed_uri($element->localName ?? '', 'srcset', $abs)) {
                 continue;
             }
             $absolutised[] = ['url' => $this->https_url($abs), 'descriptor' => $e['descriptor'], 'w' => $e['w'], 'x' => $e['x']];
@@ -1164,10 +1166,11 @@ class Sanitize implements RegistryAware
 
         // `<source>` (inside `<picture>`) has no `src` attribute; only `<img>`
         // needs a fallback `src` rewrite when its current value is a placeholder.
-        if ($element->tagName !== 'img') {
+        // `localName` instead is ASCII-lowercased as per HTML (contrary to `tagName`).
+        if ($element->localName !== 'img') {
             return;
         }
-        $current = $element->getAttribute('src');
+        $current = $element->getAttribute('src') ?? '';
         if (!$this->is_placeholder_src($current)) {
             return;
         }
