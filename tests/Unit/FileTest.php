@@ -257,4 +257,56 @@ class FileTest extends TestCase
         self::assertFalse(@stream_socket_accept($server, 0), 'Direct connection to the URL');
         fclose($server);
     }
+
+    /**
+     * @return iterable<array{string, bool}>
+     */
+    public static function getConnectionData(): iterable
+    {
+        yield 'Refused' => ['/refused', false];
+        yield 'Allowed' => ['/allowed', true];
+    }
+
+    /**
+     * The address that cURL is connected to is given to `is_curl_connection_allowed()`,
+     * which can cancel the request before it is sent.
+     *
+     * @dataProvider getConnectionData
+     */
+    public function testConnectedAddressIsChecked(string $path, bool $allowed): void
+    {
+        if (!defined('CURLOPT_PREREQFUNCTION')) {
+            self::markTestSkipped('requires PHP 8.4+ with cURL 7.80+');
+        }
+        $server = stream_socket_server('tcp://127.0.0.1:0');
+        self::assertIsResource($server);
+        $address = stream_socket_get_name($server, false);
+        self::assertIsString($address);
+
+        // cURL connects to another address than the one of the host, like when it reads a URL differently than the checks made before
+        $file = new class ('http://example.test' . $path, 1, 0, [], 'SimplePie tests', false, [
+            CURLOPT_CONNECT_TO => ['example.test:80:' . $address],
+        ]) extends File {
+            /** @var list<string> */
+            public $connections = [];
+
+            protected function is_curl_connection_allowed(string $url, string $ip, int $port): bool
+            {
+                $this->connections[] = "$url $ip:$port";
+                return $url === 'http://example.test/allowed';
+            }
+        };
+
+        self::assertFalse($file->success); // The server does not answer
+        self::assertSame(['http://example.test' . $path . ' ' . $address], $file->connections);
+        if (!$allowed) {
+            self::assertSame('Connection to this address is not allowed: ' . $address . ' [http://example.test/refused]', $file->error);
+        }
+        $client = @stream_socket_accept($server, 0);
+        self::assertIsResource($client);
+        stream_set_timeout($client, 0, 100000);
+        self::assertSame($allowed, strpos((string) fread($client, 8192), 'GET /allowed ') === 0);
+        fclose($client);
+        fclose($server);
+    }
 }
