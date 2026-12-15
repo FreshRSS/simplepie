@@ -93,10 +93,17 @@ class File implements Response
     public function __construct(string $url, int $timeout = 10, int $redirects = 5, ?array $headers = null, ?string $useragent = null, bool $force_fsockopen = false, array $curl_options = [])
     {
         if (function_exists('idn_to_ascii')) {
-            $parsed = \SimplePie\Misc::parse_url($url);
-            if ($parsed['authority'] !== '' && !ctype_print($parsed['authority'])) {
-                $authority = (string) \idn_to_ascii($parsed['authority'], \IDNA_NONTRANSITIONAL_TO_ASCII, \INTL_IDNA_VARIANT_UTS46);
-                $url = \SimplePie\Misc::compress_parse_url($parsed['scheme'], $authority, $parsed['path'], $parsed['query'], null);
+            // FreshRSS: convert the host taken from the IRI, which decodes it: `Misc::parse_url()` gives a percent-encoded authority,
+            // which was never converted, and converting the whole authority would alter the credentials
+            $iri = new \SimplePie\IRI($url);
+            $host = (string) $iri->host;
+            if ($host !== '' && !ctype_print($host)) {
+                $host = \idn_to_ascii($host, \IDNA_NONTRANSITIONAL_TO_ASCII, \INTL_IDNA_VARIANT_UTS46);
+                if (is_string($host) && $host !== '') {
+                    $iri->host = $host;
+                    $iri->fragment = null;
+                    $url = $iri->get_uri() ?? $url;
+                }
             }
         }
         $this->url = $url;

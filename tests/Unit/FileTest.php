@@ -309,4 +309,80 @@ class FileTest extends TestCase
         fclose($client);
         fclose($server);
     }
+
+    /**
+     * @return iterable<string, array{string, string}>
+     */
+    public static function getInternationalizedHostData(): iterable
+    {
+        yield 'UTF-8' => ['http://bücher.example/feed?a=b', 'http://xn--bcher-kva.example/feed?a=b'];
+        yield 'Percent-encoded' => ['http://b%C3%BCcher.example/feed#top', 'http://xn--bcher-kva.example/feed'];
+        yield 'Credentials and port kept' => ['http://us%C3%A9r:p%40ss@BÜCHER.example:8080/', 'http://us%C3%A9r:p%40ss@xn--bcher-kva.example:8080/'];
+        yield 'ASCII unchanged' => ['http://Example.net:80/%C3%A9', 'http://Example.net:80/%C3%A9'];
+        yield 'IPv6 unchanged' => ['http://[::1]:8080/', 'http://[::1]:8080/'];
+    }
+
+    /**
+     * The host is converted to Punycode before it is checked and requested.
+     *
+     * @dataProvider getInternationalizedHostData
+     */
+    public function testInternationalizedHostIsConverted(string $url, string $expectedUrl): void
+    {
+        if (!function_exists('curl_exec') || !function_exists('idn_to_ascii')) {
+            self::markTestSkipped('requires cURL and intl');
+        }
+
+        $file = new class ($url, 1, 0, [], 'SimplePie tests') extends File {
+            /** @var list<string> */
+            public $resolvedUrls = [];
+
+            /**
+             * @return null
+             */
+            protected function get_curl_resolve_info(string $url)
+            {
+                $this->resolvedUrls[] = $url;
+                return null; // Refused, so nothing is requested
+            }
+        };
+
+        self::assertSame([$expectedUrl], $file->resolvedUrls);
+    }
+
+    /**
+     * A redirect to an internationalized host, which `Misc::absolutize_url()` percent-encodes,
+     * is followed to its Punycode form.
+     */
+    public function testRedirectToInternationalizedHost(): void
+    {
+        if (!function_exists('curl_exec') || !function_exists('idn_to_ascii')) {
+            self::markTestSkipped('requires cURL and intl');
+        }
+        // A server in another process, which answers one request with a redirect
+        $code = '$server = stream_socket_server("tcp://127.0.0.1:0"); echo stream_socket_get_name($server, false), "\\n";' .
+            '$client = stream_socket_accept($server, 5); if ($client !== false) { fread($client, 8192);' .
+            'fwrite($client, "HTTP/1.1 301 Moved Permanently\\r\\nLocation: http://bücher.example/feed\\r\\nContent-Length: 0\\r\\nConnection: close\\r\\n\\r\\n"); }';
+        $process = proc_open([PHP_BINARY, '-r', $code], [1 => ['pipe', 'w']], $pipes);
+        self::assertIsResource($process);
+        $address = trim((string) fgets($pipes[1]));
+
+        $file = new class ('http://' . $address . '/feed', 5, 1, [], 'SimplePie tests') extends File {
+            /** @var list<string> */
+            public $resolvedUrls = [];
+
+            /**
+             * @return array<string>|null
+             */
+            protected function get_curl_resolve_info(string $url)
+            {
+                $this->resolvedUrls[] = $url;
+                return count($this->resolvedUrls) === 1 ? [] : null; // Allows only the first request
+            }
+        };
+        fclose($pipes[1]);
+        proc_close($process);
+
+        self::assertSame(['http://' . $address . '/feed', 'http://xn--bcher-kva.example/feed'], $file->resolvedUrls);
+    }
 }
