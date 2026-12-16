@@ -205,4 +205,31 @@ class CompatDomTest extends TestCase
         self::assertStringNotContainsString('Ł', $element->textContent);
         self::assertStringNotContainsString('Ľ', $element->textContent);
     }
+
+    /**
+     * Outside SVG and MathML, `<image>` is parsed as `<img>`, a void element,
+     * so the content after it stays a sibling instead of becoming its child.
+     */
+    public function testCreateFromStringRenamesImageToImg(): void
+    {
+        $document = \Dom\HTMLDocument::createFromString(
+            <<<'HTML'
+                <p><image src="a.jpg" srcset="a.jpg 100w, b.jpg 200w">after <b>bold</b></p>
+                <svg><image href="s.png"/></svg>
+                <math><image/></math>
+                HTML,
+            \LIBXML_NOERROR
+        );
+        $images = $document->getElementsByTagName('img');
+        self::assertSame(1, $images->length);
+        $img = $images->item(0);
+        self::assertInstanceOf(\Dom\Element::class, $img);
+        self::assertSame('a.jpg', $img->getAttribute('src'));
+        self::assertSame('a.jpg 100w, b.jpg 200w', $img->getAttribute('srcset'));
+        self::assertNull($img->firstChild);
+        $next = $img->nextSibling;
+        self::assertNotNull($next);
+        self::assertSame('after ', $next->textContent);
+        self::assertSame(2, $document->getElementsByTagName('image')->length);
+    }
 }
