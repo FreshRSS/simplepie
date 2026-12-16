@@ -265,7 +265,10 @@ if (!defined('__PHPSTAN_RUNNING__') && class_exists(\DOMDocument::class, false))
             // Like the native `Dom\Document::characterSet`, reflecting the encoding detected by the parser.
             $document->characterSet = self::matchEncoding($document->encoding ?? 'UTF-8') ?? 'UTF-8';
 
-            self::renameImageToImg($document);
+            // Spares the extra XPath pass on the vast majority of documents, which have no `<image>`
+            if (stripos($source, '<image') !== false) {
+                self::renameImageToImg($document);
+            }
 
             return $document;
         }
