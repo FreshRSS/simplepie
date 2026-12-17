@@ -232,4 +232,58 @@ class CompatDomTest extends TestCase
         self::assertSame('after ', $next->textContent);
         self::assertSame(2, $document->getElementsByTagName('image')->length);
     }
+
+    /**
+     * `innerHTML` of an `HTMLElement` is the serialisation of the children of the element,
+     * like `saveHTML()` of the element stripped from its own tags.
+     */
+    public function testElementInnerHtmlHtmlDocument(): void
+    {
+        $document = \Dom\HTMLDocument::createFromString(
+            <<<'HTML'
+                <!DOCTYPE html><html><body><p class="a">oné</p><p title="b">two</p><div>three<span>&amp;</span><b>four<i>six</i></b></div></body></html>
+                HTML,
+            \LIBXML_NOERROR
+        );
+        $body = $document->getElementsByTagName('body')->item(0);
+        self::assertInstanceOf(\Dom\HTMLElement::class, $body);
+        self::assertTrue(isset($body->innerHTML));
+        self::assertSame(3, $body->childNodes->length);
+        self::assertSame(
+            '<p class="a">oné</p><p title="b">two</p><div>three<span>&amp;</span><b>four<i>six</i></b></div>',
+            $body->innerHTML
+        );
+        $div = $document->getElementsByTagName('div')->item(0);
+        self::assertInstanceOf(\Dom\HTMLElement::class, $div);
+        self::assertSame('three<span>&amp;</span><b>four<i>six</i></b>', $div->innerHTML);
+        $bold = $document->getElementsByTagName('b')->item(0);
+        self::assertInstanceOf(\Dom\HTMLElement::class, $bold);
+        self::assertSame('four<i>six</i>', $bold->innerHTML);
+        self::assertSame(
+            substr($document->saveHTML($body), strlen('<body>'), -strlen('</body>')),
+            $body->innerHTML
+        );
+    }
+
+    /**
+     * `innerHTML` of an element of an `XMLDocument` is the XML serialisation of its children,
+     * and elements of XML documents are not `HTMLElement`.
+     */
+    public function testElementInnerHtmlXmlDocument(): void
+    {
+        $document = \Dom\XMLDocument::createFromString(
+            <<<'XML'
+                <rss><channel><title>Día</title><item/></channel></rss>
+                XML,
+            \LIBXML_NOERROR
+        );
+        $channel = $document->getElementsByTagName('channel')->item(0);
+        self::assertInstanceOf(\Dom\Element::class, $channel);
+        self::assertNotInstanceOf(\Dom\HTMLElement::class, $channel);
+        self::assertSame('<title>Día</title><item/>', $channel->innerHTML);
+
+        $item = $document->getElementsByTagName('item')->item(0);
+        self::assertInstanceOf(\Dom\Element::class, $item);
+        self::assertSame('', $item->innerHTML);
+    }
 }
