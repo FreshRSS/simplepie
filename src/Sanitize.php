@@ -602,7 +602,7 @@ class Sanitize implements RegistryAware
 
                 // Get content node
                 $item = $document->getElementsByTagName('body')->item(0);
-                $div = $item === null ? null : $item->firstElementChild;
+                $div = $item !== null ? $item->firstElementChild : null;
                 // Finally, convert to a HTML string
                 if ($div != null && $div->localName === 'div') {
                     $data = $div->innerHTML;
