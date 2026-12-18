@@ -232,4 +232,139 @@ class CompatDomTest extends TestCase
         self::assertSame('after ', $next->textContent);
         self::assertSame(2, $document->getElementsByTagName('image')->length);
     }
+
+    /**
+     * `innerHTML` of an `HTMLElement` is the serialisation of the children of the element,
+     * like `saveHTML()` of the element stripped from its own tags.
+     */
+    public function testElementInnerHtmlHtmlDocument(): void
+    {
+        $document = \Dom\HTMLDocument::createFromString(
+            <<<'HTML'
+                <!DOCTYPE html><html><body><p class="a">oné</p><p title="b">two</p><div>three<span>&amp;</span><b>four<i>six</i></b></div></body></html>
+                HTML,
+            \LIBXML_NOERROR
+        );
+        $body = $document->getElementsByTagName('body')->item(0);
+        self::assertInstanceOf(\Dom\HTMLElement::class, $body);
+        self::assertTrue(isset($body->innerHTML));
+        self::assertSame(3, $body->childNodes->length);
+        self::assertSame(
+            '<p class="a">oné</p><p title="b">two</p><div>three<span>&amp;</span><b>four<i>six</i></b></div>',
+            $body->innerHTML
+        );
+        $div = $document->getElementsByTagName('div')->item(0);
+        self::assertInstanceOf(\Dom\HTMLElement::class, $div);
+        self::assertSame('three<span>&amp;</span><b>four<i>six</i></b>', $div->innerHTML);
+        $bold = $document->getElementsByTagName('b')->item(0);
+        self::assertInstanceOf(\Dom\HTMLElement::class, $bold);
+        self::assertSame('four<i>six</i>', $bold->innerHTML);
+        self::assertSame(
+            substr($document->saveHTML($body), strlen('<body>'), -strlen('</body>')),
+            $body->innerHTML
+        );
+    }
+
+    /**
+     * `innerHTML` of elements whose serialization requires care: an attribute value with
+     * a raw `>` (which some legacy serialisers keep unescaped in the start tag), whitespace,
+     * empty and void elements.
+     */
+    public function testElementInnerHtmlHtmlDocumentOwnTags(): void
+    {
+        $document = \Dom\HTMLDocument::createFromString(
+            <<<'HTML'
+                <!DOCTYPE html><html><body><div id="a" title="raw > into">' quo &gt;  <p></p><!--c--><b>old</b></div><div></div><br></body></html>
+                HTML,
+            \LIBXML_NOERROR
+        );
+        $div = $document->getElementsByTagName('div')->item(0);
+        self::assertInstanceOf(\Dom\HTMLElement::class, $div);
+        self::assertSame(
+            "' quo &gt;  <p></p><!--c--><b>old</b>",
+            $div->innerHTML
+        );
+
+        $empty = $document->getElementsByTagName('div')->item(1);
+        self::assertInstanceOf(\Dom\HTMLElement::class, $empty);
+        self::assertSame('', $empty->innerHTML);
+        $br = $document->getElementsByTagName('br')->item(0);
+        self::assertInstanceOf(\Dom\HTMLElement::class, $br);
+        self::assertSame('', $br->innerHTML);
+    }
+
+    /**
+     * `innerHTML` of an element of an `XMLDocument` is the XML serialisation of its children,
+     * and elements of XML documents are not `HTMLElement`.
+     */
+    public function testElementInnerHtmlXmlDocument(): void
+    {
+        $document = \Dom\XMLDocument::createFromString(
+            <<<'XML'
+                <rss><channel><title>Día</title><item/></channel></rss>
+                XML,
+            \LIBXML_NOERROR
+        );
+        $channel = $document->getElementsByTagName('channel')->item(0);
+        self::assertInstanceOf(\Dom\Element::class, $channel);
+        self::assertNotInstanceOf(\Dom\HTMLElement::class, $channel);
+        self::assertSame('<title>Día</title><item/>', $channel->innerHTML);
+
+        $item = $document->getElementsByTagName('item')->item(0);
+        self::assertInstanceOf(\Dom\Element::class, $item);
+        self::assertSame('', $item->innerHTML);
+    }
+
+    /**
+     * `firstElementChild` skips leading text and comment nodes, is the only child element otherwise,
+     * and is null (and not `isset()`) without element children.
+     * The polyfill `__get()` case is only exercised on PHP 7.4, which lacks the native
+     * property of the parent `\DOMElement`; on PHP 8.0+ the real property preempts the magic method.
+     */
+    public function testElementFirstElementChildXmlDocument(): void
+    {
+        $document = \Dom\XMLDocument::createFromString(
+            <<<'XML'
+                <rss><channel><!--c-->text<item><title>one</title></item><item attr="b"/></channel></rss>
+                XML,
+            \LIBXML_NOERROR
+        );
+        $channel = $document->getElementsByTagName('channel')->item(0);
+        self::assertInstanceOf(\Dom\Element::class, $channel);
+        $first = $channel->firstElementChild;
+        self::assertInstanceOf(\Dom\Element::class, $first);
+        self::assertSame('item', $first->nodeName);
+        $title = $first->firstElementChild;
+        self::assertInstanceOf(\Dom\Element::class, $title);
+        self::assertSame('one', $title->textContent);
+        self::assertTrue(isset($channel->firstElementChild));
+
+        $item = $document->getElementsByTagName('item')->item(1);
+        self::assertInstanceOf(\Dom\Element::class, $item);
+        self::assertNull($item->firstElementChild);
+        self::assertFalse(isset($item->firstElementChild));
+    }
+
+    /**
+     * Same as above, with the `HTMLElement` of `HTMLDocument`, including a void element without children.
+     */
+    public function testElementFirstElementChildHtmlDocument(): void
+    {
+        $document = \Dom\HTMLDocument::createFromString(
+            <<<'HTML'
+                <!DOCTYPE html><html><body><!--c--><p>one</p>text<p>two</p><br></body></html>
+                HTML,
+            \LIBXML_NOERROR
+        );
+        $body = $document->getElementsByTagName('body')->item(0);
+        self::assertInstanceOf(\Dom\HTMLElement::class, $body);
+        $first = $body->firstElementChild;
+        self::assertInstanceOf(\Dom\HTMLElement::class, $first);
+        self::assertSame('p', $first->localName);
+        self::assertSame('one', $first->textContent);
+
+        $br = $document->getElementsByTagName('br')->item(0);
+        self::assertInstanceOf(\Dom\HTMLElement::class, $br);
+        self::assertNull($br->firstElementChild);
+    }
 }

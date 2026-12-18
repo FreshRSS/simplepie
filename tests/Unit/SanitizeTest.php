@@ -74,6 +74,51 @@ HTML
     }
 
     /**
+     * In XHTML content (`<content type="xhtml">`; no wrapper `<div>` from `preprocess()`),
+     * the content is serialised whole: a leading comment is skipped, whereas the first
+     * *element* and its siblings are kept (the legacy serialisation used to keep
+     * only the single first node, dropping the rest).
+     */
+    public function testSanitizeXhtmlKeepsWholeContent(): void
+    {
+        $sanitize = new Sanitize();
+
+        self::assertSame(
+            '<p>a</p><p>b</p>',
+            $sanitize->sanitize(
+                '<!--c--><div xmlns="http://www.w3.org/1999/xhtml"><p>a</p><p>b</p></div>',
+                \SimplePie\SimplePie::CONSTRUCT_XHTML
+            )
+        );
+        self::assertSame(
+            '<p>a</p><p>b</p>',
+            $sanitize->sanitize('<p>a</p><p>b</p>', \SimplePie\SimplePie::CONSTRUCT_XHTML)
+        );
+        self::assertSame(
+            'x<b>bold</b>tail',
+            $sanitize->sanitize('x<b>bold</b>tail', \SimplePie\SimplePie::CONSTRUCT_XHTML)
+        );
+        self::assertSame(
+            '<!--c-->',
+            $sanitize->sanitize('<!--c-->', \SimplePie\SimplePie::CONSTRUCT_XHTML)
+        );
+    }
+
+    /**
+     * In plain HTML content, the wrapper `<div>` of `preprocess()` is the first element child,
+     * so skipping eventual leading text nodes keeps the whole content.
+     */
+    public function testSanitizeHtmlKeepsLeadingText(): void
+    {
+        $sanitize = new Sanitize();
+
+        self::assertSame(
+            'before <b>bold</b>tail',
+            $sanitize->sanitize('before <b>bold</b>tail', \SimplePie\SimplePie::CONSTRUCT_HTML)
+        );
+    }
+
+    /**
      * @return array<array{string, string}>
      */
     public static function sanitizeURLDataProvider(): array
