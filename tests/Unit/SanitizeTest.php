@@ -313,6 +313,12 @@ HTML
             ['javascript', 'vbscript', 'data'],
         ];
 
+        yield 'colon-leading relative URL (absolutize_url fails)' => [
+            '<a href=":foo/bar">Link</a>',
+            '<a href="unsafe::foo/bar">Link</a>',
+            ['javascript'],
+        ];
+
         yield 'safe http scheme unaffected' => [
             '<a href="http://example.com/page">HTTP link</a>',
             '<a href="http://example.com/page">HTTP link</a>',
