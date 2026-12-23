@@ -479,6 +479,42 @@ HTML
     }
 
     /**
+     * @dataProvider mathMLElementDroppedWithContentProvider
+     */
+    public function testMathMLElementDroppedWithContent(string $input, string $expected): void
+    {
+        $sanitize = new Sanitize();
+        $sanitize->allowed_html_elements_with_attributes(array_fill_keys(['math', 'mi', 'mtext'], []));
+        $sanitize->set_registry(new Registry());
+
+        self::assertSame($expected, $sanitize->sanitize($input, \SimplePie\SimplePie::CONSTRUCT_HTML, 'http://example.com/'));
+    }
+
+    /** @return iterable<string, array{string, string}> */
+    public static function mathMLElementDroppedWithContentProvider(): iterable
+    {
+        yield 'mglyph' => [
+            '<math><mtext>x<mglyph>t</mglyph></mtext></math>',
+            '<math><mtext>x</mtext></math>',
+        ];
+
+        yield 'malignmark' => [
+            '<math><mtext>x<malignmark>t</malignmark></mtext></math>',
+            '<math><mtext>x</mtext></math>',
+        ];
+
+        yield 'annotation-xml' => [
+            '<math><mi>x</mi><annotation-xml>t</annotation-xml></math>',
+            '<math><mi>x</mi></math>',
+        ];
+
+        yield 'annotation keeps the formula without the annotation' => [
+            '<math><mi>x</mi><annotation encoding="application/x-tex">x^2</annotation></math>',
+            '<math><mi>x</mi></math>',
+        ];
+    }
+
+    /**
      * @return array<array{string}>
      */
     public static function rawTextElementDataProvider(): array
