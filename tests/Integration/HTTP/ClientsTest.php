@@ -104,6 +104,31 @@ class ClientsTest extends TestCase
         self::assertSame(429, $response->get_status_code());
     }
 
+    /**
+     * @testWith ["bytes 0-3/4", 200]
+     *           ["bytes 0-3/8", 206]
+     *           ["bytes 4-7/8", 206]
+     *           ["bytes 0-3/*", 206]
+     */
+    public function testFileClientAcceptsOnlyComplete206(string $contentRange, int $expectedStatusCode): void
+    {
+        $client = new FileClient(new Registry());
+
+        $server = new MockWebServer();
+        $server->start();
+
+        $url = $server->setResponseOfPath(
+            '/status/206',
+            new MockWebServerResponse('test', ['Content-Range' => $contentRange], 206)
+        );
+
+        $response = $client->request(Client::METHOD_GET, $url);
+
+        $server->stop();
+
+        self::assertSame($expectedStatusCode, $response->get_status_code());
+    }
+
     public function testFileClientReturnsResponseOn500StatusCode(): void
     {
         $client = new FileClient(new Registry());
