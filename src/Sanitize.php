@@ -525,7 +525,7 @@ class Sanitize implements RegistryAware
                     }
                 }
 
-                $this->flatten_raw_text_elements($xpath);
+                $this->flatten_raw_text_elements($document);
 
                 if (!empty($this->rename_attributes)) {
                     foreach ($this->rename_attributes as $attrib) {
@@ -721,28 +721,35 @@ class Sanitize implements RegistryAware
      * Serializing child elements there would let e.g. `<xmp><a title="<!--</xmp><img>-->">`
      * end the element early in a browser and turn the rest of the attribute value into live markup.
      *
-     * Runs on every engine: the legacy libxml2 parser (under PHP 8.4) builds child elements in all
-     * of the listed elements, and with the native HTML5 parser (PHP 8.4+) it is a no-op for the
-     * other elements but still required for `<noscript>`, whose text children `saveHtml()`
+     * The legacy libxml2 parser (under PHP 8.4) builds child elements in all of the listed elements,
+     * whereas the native HTML5 parser (PHP 8.4+) only does in `<noscript>`, whose text children `saveHtml()`
      * serializes literally, without escaping markup characters in attribute values.
+     * @param \Dom\Document|\DOMDocument $document
      */
-    private function flatten_raw_text_elements(\Dom\XPath $xpath): void
+    private function flatten_raw_text_elements($document): void
     {
-        // Only HTML elements get raw text semantics in Web browsers. The HTML5 parser
-        // puts them in the XHTML namespace, matching the `registerNamespace()` calls above,
-        // whereas unprefixed name tests such as `self::iframe` would not match anything.
-        /** @var \Dom\NodeList<\Dom\Element> */
-        $elements = $xpath->query('//*[self::xh:' . implode(' or self::xh:', self::RAW_TEXT_ELEMENTS) . '][node()]');
-        foreach ($elements as $element) {
-            // Flattening the outermost element already removes all its descendant elements,
-            // so the descendants may be left to it rather than flattened one by one:
-            // flattening N nested copies separately copies their text N times, whereas flattening the outermost one is enough.
-            for ($ancestor = $element->parentNode; $ancestor !== null; $ancestor = $ancestor->parentNode) {
-                if ($ancestor instanceof \Dom\Element
-                    && in_array($ancestor->localName, self::RAW_TEXT_ELEMENTS, true)) {
-                    continue 2;
+        $names = get_parent_class(\Dom\HTMLDocument::class) !== \DOMDocument::class ? ['noscript'] : self::RAW_TEXT_ELEMENTS;
+        $outermostElements = [];
+        foreach ($names as $name) {
+            // Much faster than an XPath query, as long as the DOM is not modified while iterating the live collection
+            /** @var \Dom\Element|\DOMElement $element */
+            foreach ($document->getElementsByTagName($name) as $element) {
+                if (!$element->hasChildNodes()) {
+                    continue;
                 }
+                // Flattening the outermost element already removes all its descendant elements,
+                // so the descendants may be left to it rather than flattened one by one:
+                // flattening N nested copies separately copies their text N times, whereas flattening the outermost one is enough.
+                for ($ancestor = $element->parentNode; $ancestor !== null; $ancestor = $ancestor->parentNode) {
+                    if ($ancestor instanceof \Dom\Element
+                        && in_array($ancestor->localName, $names, true)) {
+                        continue 2;
+                    }
+                }
+                $outermostElements[] = $element;
             }
+        }
+        foreach ($outermostElements as $element) {
             $text = $element->textContent;
             while (($child = $element->firstChild) !== null) {
                 // This also removes comments and processing instructions, which `textContent` omits
@@ -1006,18 +1013,13 @@ class Sanitize implements RegistryAware
      */
     protected function strip_tag(string $tag, $document, \Dom\XPath $xpath, int $type)
     {
-        try {
-            // Match the requested tag in any of the namespaces the HTML parser
-            // puts elements in (cf. the three `registerNamespace()` calls above):
-            // mostly the XHTML namespace, but e.g. `image` exists in both
-            // XHTML and SVG.
-            $elements = $xpath->query('xh:body//*[self::xh:' . $tag . ' or self::svg:' . $tag . ' or self::mml:' . $tag . ']');
-        } catch (\Throwable $ex) {
-            throw new \SimplePie\Exception(sprintf(
-                '%s(): Possibly malformed expression, check argument #1 ($tag)',
-                __METHOD__
-            ), 1);
+        $body = $document->getElementsByTagName('body')->item(0);
+        if ($body === null) {
+            return;
         }
+        // Much faster than an XPath query. Matches the tag in any namespace (e.g. `image` exists in both XHTML and SVG).
+        // Copied into an array, as the live collection would skip elements when they are removed while iterating.
+        $elements = iterator_to_array($body->getElementsByTagName($tag), false);
 
         if ($this->encode_instead_of_strip) {
             foreach ($elements as $element) {
