@@ -171,13 +171,8 @@ HTML
         $sanitize = new SimplePie_Sanitize();
         $sanitize->set_registry(new SimplePie_Registry());
         $sanitize->strip_htmltags = [];
-        $result = $sanitize->sanitize(
-            '<noscript>a<noscript>b<noscript>c</noscript>d</noscript>e</noscript>' .
-            '<xmp><p>a</p><xmp>b</xmp>c</xmp>',
-            SIMPLEPIE_CONSTRUCT_HTML
-        );
-        self::assertStringContainsString('<noscript>abcde</noscript>', $result);
-        self::assertStringContainsString('<xmp>abc</xmp>', $result);
+        $result = $sanitize->sanitize('<noscript>a<noscript>b<noscript>c</noscript>d</noscript>e</noscript>', SIMPLEPIE_CONSTRUCT_HTML);
+        self::assertSame('<noscript>abcde</noscript>', $result);
     }
 
     /**

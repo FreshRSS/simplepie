@@ -685,7 +685,8 @@ class Sanitize implements RegistryAware
     {
         // As a Web browser would read the markup in the middle of the Web page: UTF-8, rather than trusting a `<meta charset>`
         $document = \Dom\HTMLDocument::createFromString('<!DOCTYPE html><html><head></head><body><div>' . $html . '</div></body></html>', \LIBXML_NOERROR, 'UTF-8');
-        $div = $document->getElementsByTagName('body')->item(0)?->firstElementChild;
+        $body = $document->getElementsByTagName('body')->item(0);
+        $div = $body !== null ? $body->firstElementChild : null;
         if (!$div instanceof \Dom\Element) {
             return false;
         }
