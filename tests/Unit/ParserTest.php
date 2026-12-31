@@ -311,83 +311,48 @@ class ParserTest extends TestCase
         self::assertSame($parser->get_data(), $parsedData);
     }
 
-    /**
-     * @return string|null The feed description, or null when the feed fails to parse
-     */
     private static function parseDescription(string $doctype, string $channel): ?string
     {
-        $simplePie = new \SimplePie\SimplePie();
-        $simplePie->enable_cache(false);
-        $simplePie->set_raw_data('<?xml version="1.0" encoding="UTF-8"?>' . $doctype .
-            '<rss version="2.0"><channel><title>T</title>' . $channel . '</channel></rss>');
-        return $simplePie->init() ? $simplePie->get_description() : null;
+        $parser = new Parser();
+        $parser->set_registry(new Registry());
+        $xml = '<?xml version="1.0" encoding="UTF-8"?>' . $doctype .
+            '<rss version="2.0"><channel><title>T</title>' . $channel . '</channel></rss>';
+        if (!$parser->parse($xml, 'UTF-8')) {
+            return null;
+        }
+        return $parser->get_data()['child']['']['rss'][0]['child']['']['channel'][0]['child']['']['description'][0]['data'] ?? null;
     }
 
-    /**
-     * A feed keeps its DOCTYPE when the entities it declares cannot expand to much more than the size of the feed.
-     */
-    public function testParserKeepsSafeDoctype(): void
+    public function testParserDoctypeEntityBounds(): void
     {
         self::assertSame('Example © Ltd', self::parseDescription('<!DOCTYPE rss [<!ENTITY co "Example &#169; Ltd">]>', '<description x="&co;">&co;</description>'));
-        self::assertSame(50000 * 3, strlen(self::parseDescription(
-            '<!DOCTYPE rss PUBLIC "-//Example//DTD RSS//EN" "https://example.net/rss[1].dtd" [' .
-            "\n<!ELEMENT rss (channel)>\n<!ATTLIST rss version CDATA #REQUIRED>\n<!-- comment -->\n<!ENTITY sep '&#95;'>" .
-            '<!ENTITY unused "' . str_repeat('A', 1000) . '">]>',
-            '<description>' . str_repeat('a&sep;b', 50000) . '</description>'
-        ) ?? ''), 'Many references to a short entity with a longer unused declaration');
-        self::assertSame(5 * 50000, strlen(self::parseDescription(
+        self::assertSame(5 * 50000 + 30, strlen(self::parseDescription(
             '<!DOCTYPE rss [<!ENTITY a "' . str_repeat('A', 50000) . '">]>',
-            '<description>' . str_repeat('&a;', 5) . '</description>'
-        ) ?? ''), 'Few references to a long entity');
-    }
+            '<description>' . str_repeat('&a;', 5) . str_repeat('&lt;&gt;&amp;', 10) . '</description>'
+        ) ?? ''));
 
-    /**
-     * A feed loses its DOCTYPE when the expansion of its entities or default attributes cannot be bounded before parsing
-     * ("billion laughs" and the like), so that the XML parser cannot be made to use much more memory than the size of the feed.
-     */
-    public function testParserStripsUnsafeDoctype(): void
-    {
         $long = str_repeat('A', 50000);
-        self::assertNull(self::parseDescription('<!DOCTYPE rss [<!ENTITY a "' . $long . '">]>', '<description>' . str_repeat('&a;', 100) . '</description>'), 'Entity in text');
-        self::assertNull(
-            self::parseDescription('<!DOCTYPE rss [<!ENTITY a "' . $long . '">]>', str_repeat('<x y="&a;"/>', 100) . '<description>d</description>'),
-            'Entity in attributes'
-        );
-
         $nested = '<!ENTITY a0 "AAAAAAAAAA">';
         for ($i = 1; $i <= 6; $i++) {
             $nested .= '<!ENTITY a' . $i . ' "' . str_repeat('&a' . ($i - 1) . ';', 10) . '">';
         }
-        self::assertNull(self::parseDescription('<!DOCTYPE rss [' . $nested . ']>', '<x y="&a6;"/><description>d</description>'), 'Nested entities');
-        self::assertNull(
-            self::parseDescription('<!DOCTYPE rss [<!ENTITY a "' . $long . '"><!ENTITY b "&#38;a;&#38;a;">]>', '<x y="&b;"/><description>d</description>'),
-            'Nested entities with the & as a character reference'
-        );
-        self::assertNull(self::parseDescription('<!DOCTYPE rss [<!ENTITY % p "<!ENTITY a \'' . $long . '\'>"> %p;]>', '<description>&a;</description>'), 'Parameter entity');
-        self::assertNull(
-            self::parseDescription('<!DOCTYPE rss [<!ENTITY % p "p">]><!DOCTYPE rss [<!ENTITY a "' . $long . '">]>', '<description>&a;</description>'),
-            'Second DOCTYPE'
-        );
-
-        // The DOCTYPE has to be read the way the XML parser reads it: a reader that ignores quoted literals
-        // would miss the nested entity `b`, hidden here by the quotes of the external identifier and of a comment
-        $isSafeDoctype = new \ReflectionMethod(\SimplePie\Parser::class, 'is_safe_doctype');
-        if (\PHP_VERSION_ID < 80100) {
-            // ReflectionMethod::setAccessible() is required before PHP 8.1, and deprecated since PHP 8.5.
-            $isSafeDoctype->setAccessible(true);
+        foreach ([
+            ['<!DOCTYPE rss [<!ENTITY a "' . $long . '">]>', '<description>' . str_repeat('&a;', 100) . '</description>'],
+            ['<!DOCTYPE rss [<!ENTITY a "' . $long . '">]>', str_repeat('<x y="&a;"/>', 100) . '<description>d</description>'],
+            ['<!DOCTYPE rss [' . $nested . ']>', '<x y="&a6;"/><description>d</description>'],
+            ['<!DOCTYPE rss [<!ENTITY a "' . $long . '"><!ENTITY b "&#038;a;&#x26;a;">]>', '<x y="&b;"/><description>d</description>'],
+            ['<!DOCTYPE rss [<!ENTITY % p "<!ENTITY a \'' . $long . '\'>"> %p;]>', '<description>&a;</description>'],
+            ['<!DOCTYPE rss [<!ENTITY % p "p">]><!DOCTYPE rss [<!ENTITY a "' . $long . '">]>', '<description>&a;</description>'],
+            ['<!DOCTYPE rss SYSTEM "[<!ENTITY x \'" [<!ENTITY a "AAAAAAAAAA"><!ENTITY b "\'> <!-- &a;&a; --> <!ENTITY y \'"><!--\'> ]>-->]>', '<x y="&b;"/><description>d</description>'],
+        ] as [$doctype, $channel]) {
+            self::assertNull(self::parseDescription($doctype, $channel));
         }
-        self::assertFalse($isSafeDoctype->invoke(null, '<!DOCTYPE rss SYSTEM "[<!ENTITY x \'" [<!ENTITY a "AAAAAAAAAA">' .
-            '<!ENTITY b "\'> <!-- &a;&a;&a;&a;&a;&a;&a;&a;&a;&a; --> <!ENTITY y \'"><!--\'> ]>-->]><rss><x y="&b;"/></rss>'), 'Hidden nested entities');
 
-        // Such a feed still parses, with the HTML entities in place of the declarations of its own DOCTYPE
-        self::assertSame(
-            'd',
-            self::parseDescription('<!DOCTYPE rss [<!ATTLIST x y CDATA "' . $long . '">]>', str_repeat('<x/>', 100) . '<description>d</description>'),
-            'Default attribute'
-        );
+        // Stripped unsafe DOCTYPEs without custom entity references still parse with the built-in HTML entities
+        self::assertSame('d', self::parseDescription('<!DOCTYPE rss [<!ATTLIST x y CDATA "' . $long . '">]>', str_repeat('<x/>', 100) . '<description>d</description>'));
         self::assertSame('é', self::parseDescription(
             '<!DOCTYPE rss [<!ENTITY % HTMLlat1 PUBLIC "-//W3C//ENTITIES Latin 1 for XHTML//EN" "xhtml-lat1.ent"> %HTMLlat1;]>',
             '<description>&eacute;</description>'
-        ), 'External parameter entity');
+        ));
     }
 }

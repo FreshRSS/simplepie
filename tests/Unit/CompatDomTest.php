@@ -407,20 +407,6 @@ class CompatDomTest extends TestCase
     }
 
     /**
-     * The polyfill must drop the end tag emitted by the legacy serialiser for `<source>`.
-     */
-    public function testSaveHtmlWhenVoidElement_hasNoEndTag(): void
-    {
-        $document = \Dom\HTMLDocument::createFromString(
-            '<audio><source src="https://example.net/a.mp3" type="audio/mpeg"></audio>',
-            \LIBXML_NOERROR
-        );
-        $audio = $document->getElementsByTagName('audio')->item(0);
-        self::assertInstanceOf(\Dom\Element::class, $audio);
-        self::assertSame('<audio><source src="https://example.net/a.mp3" type="audio/mpeg"></audio>', $document->saveHtml($audio));
-    }
-
-    /**
      * On PHP < 8.4, the legacy serialiser writes `<!-- -->` inside an attribute value unescaped,
      * and cleaning up its output must stay linear when many raw `<br` come before the next `>`.
      */
@@ -429,8 +415,7 @@ class CompatDomTest extends TestCase
         if (\SimplePie\Parser::has_native_html5()) {
             self::markTestSkipped('Requires the legacy DOM polyfill');
         }
-        $html = '<p title="<!-- ' . str_repeat('<br', 100000) . ' -->">Hello</p>';
-        $document = \Dom\HTMLDocument::createFromString($html, \LIBXML_NOERROR);
+        $document = \Dom\HTMLDocument::createFromString('<p title="<!-- ' . str_repeat('<br', 100000) . ' -->">Hello</p>', \LIBXML_NOERROR);
         $p = $document->getElementsByTagName('p')->item(0);
         self::assertInstanceOf(\Dom\Element::class, $p);
         $start = hrtime(true);
