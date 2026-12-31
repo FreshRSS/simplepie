@@ -144,6 +144,44 @@ class CompatDomTest extends TestCase
         self::assertSame('<title>Día</title>', $document->saveXML($element));
     }
 
+    /**
+     * `saveHTML()` keeps attribute values inside their quotes: some values are written verbatim by the
+     * legacy serialiser (comment-like and macro-like values, or with a raw `"`), and a boolean attribute
+     * name inside such a value must stay part of the value, and not become markup or an attribute.
+     *
+     * @dataProvider provideAttributeValuesWithRawQuotes
+     */
+    public function testSaveHtmlKeepsAttributeValuesWithRawQuotes(string $source, string $elementName): void
+    {
+        $document = \Dom\HTMLDocument::createFromString($source, \LIBXML_NOERROR);
+        $element = $document->getElementsByTagName($elementName)->item(0);
+        self::assertInstanceOf(\Dom\Element::class, $element);
+        $attributes = [];
+        foreach ($element->attributes as $attribute) {
+            $attributes[$attribute->name] = $attribute->value;
+        }
+
+        $serialised = $document->saveHTML();
+        self::assertNotSame('', $serialised);
+        $reparsed = \Dom\HTMLDocument::createFromString($serialised, \LIBXML_NOERROR);
+        self::assertSame($document->getElementsByTagName('*')->length, $reparsed->getElementsByTagName('*')->length);
+        $reparsedElement = $reparsed->getElementsByTagName($elementName)->item(0);
+        self::assertInstanceOf(\Dom\Element::class, $reparsedElement);
+        $reparsedAttributes = [];
+        foreach ($reparsedElement->attributes as $attribute) {
+            $reparsedAttributes[$attribute->name] = $attribute->value;
+        }
+        self::assertSame($attributes, $reparsedAttributes);
+    }
+
+    /** @return \Generator<string,array{0:string,1:string}> document source, and the name of its element */
+    public static function provideAttributeValuesWithRawQuotes(): \Generator
+    {
+        yield 'raw > in a comment-like value' => ['<p title="<!-- disabled ><form action=x><button>y</button>-->">z</p>', 'p'];
+        yield 'raw > in a macro-like value' => ['<p title="&{ disabled ><form action=x><button>y</button> }">z</p>', 'p'];
+        yield 'raw double quote in a value' => ['<a title=\'="\' lang="x open onclick=alert(1) id=z">z</a>', 'a'];
+    }
+
     /** @return \Generator<string,array{0:string,1:string}> document source, and its expected text content */
     public static function provideEncodingBoms(): \Generator
     {
