@@ -105,6 +105,50 @@ HTML
     }
 
     /**
+     * The XHTML wrapper `<div>` is removed by serialising its content from a document,
+     * not by cutting the wrapper's opening tag from the string. Otherwise, a double
+     * quote in text, or an attribute value ending inside a later attribute (`>` is
+     * left raw by the PHP 8.4+ HTML serialisation), would make the cut end at the
+     * wrong `>`, changing attribute values or text into live markup.
+     */
+    public function testSanitizeXhtmlWrapperDivIsRemovedWithoutCuttingIntoItsContent(): void
+    {
+        $sanitize = new Sanitize();
+        $sanitize->remove_div(true);
+
+        $xhtml = '<div xmlns="http://www.w3.org/1999/xhtml" title="">Price = "<p title="&gt;&lt;img src=x&gt;">on request</p></div>';
+
+        $html = $sanitize->sanitize($xhtml, \SimplePie\SimplePie::CONSTRUCT_XHTML);
+
+        self::assertStringStartsWith('Price = "', $html);
+        $document = \Dom\HTMLDocument::createFromString($html, LIBXML_NOERROR);
+        self::assertSame(0, $document->getElementsByTagName('img')->length);
+        $titled = null;
+        foreach ($document->getElementsByTagName('p') as $p) {
+            if (($p->getAttribute('title') ?? '') !== '') {
+                self::assertNull($titled, 'Only one of the paragraphs should carry the title attribute');
+                $titled = $p;
+            }
+        }
+        self::assertNotNull($titled, 'The title attribute should survive as an attribute value');
+        self::assertSame('><img src=x>', $titled->getAttribute('title') ?? '');
+
+        $sanitize->remove_div(false);
+        $wrapped = $sanitize->sanitize($xhtml, \SimplePie\SimplePie::CONSTRUCT_XHTML);
+        self::assertStringStartsWith('<div>', $wrapped);
+        self::assertStringEndsWith('</div>', $wrapped);
+        $document = \Dom\HTMLDocument::createFromString($wrapped, LIBXML_NOERROR);
+        self::assertSame(0, $document->getElementsByTagName('img')->length);
+        $titled = null;
+        foreach ($document->getElementsByTagName('p') as $p) {
+            if (($p->getAttribute('title') ?? '') !== '') {
+                $titled = $p;
+            }
+        }
+        self::assertSame('><img src=x>', $titled !== null ? ($titled->getAttribute('title') ?? '') : null);
+    }
+
+    /**
      * In plain HTML content, the wrapper `<div>` of `preprocess()` is the first element child,
      * so skipping eventual leading text nodes keeps the whole content.
      */
