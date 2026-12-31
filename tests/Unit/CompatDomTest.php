@@ -405,4 +405,22 @@ class CompatDomTest extends TestCase
         self::assertInstanceOf(\Dom\HTMLElement::class, $br);
         self::assertNull($br->firstElementChild);
     }
+
+    /**
+     * On PHP < 8.4, the legacy serialiser writes `<!-- -->` inside an attribute value unescaped,
+     * and cleaning up its output must stay linear when many raw `<br` come before the next `>`.
+     */
+    public function testSaveHtmlWhenManyVoidElementNamesInAttribute_takesLinearTime(): void
+    {
+        if (\SimplePie\Parser::has_native_html5()) {
+            self::markTestSkipped('Requires the legacy DOM polyfill');
+        }
+        $document = \Dom\HTMLDocument::createFromString('<p title="<!-- ' . str_repeat('<br', 100000) . ' -->">Hello</p>', \LIBXML_NOERROR);
+        $p = $document->getElementsByTagName('p')->item(0);
+        self::assertInstanceOf(\Dom\Element::class, $p);
+        $start = hrtime(true);
+        $saved = $document->saveHtml($p);
+        self::assertLessThan(2.0, (hrtime(true) - $start) / 1e9);
+        self::assertStringContainsString('Hello</p>', $saved);
+    }
 }

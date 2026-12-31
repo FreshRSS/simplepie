@@ -8,7 +8,6 @@ declare(strict_types=1);
 namespace SimplePie\Tests\Unit;
 
 use PHPUnit\Framework\TestCase;
-use SimplePie\Misc;
 use SimplePie\Registry;
 use SimplePie\Sanitize;
 
@@ -49,7 +48,7 @@ HTML
      */
     public function testSanitizeHtml5TagClosingCompliance(): void
     {
-        if (!class_exists('Dom\HTMLDocument') || get_parent_class('Dom\HTMLDocument') === \DOMDocument::class) {
+        if (!\SimplePie\Parser::has_native_html5()) {
             self::markTestSkipped('Requires the HTML5 parser of a native `Dom\HTMLDocument` (PHP 8.4+)');
         }
         $sanitize = new Sanitize();
@@ -411,6 +410,12 @@ HTML
             ['javascript'],
         ];
 
+        yield 'javascript scheme in nested math and sibling mrow' => [
+            '<math><math><mi href="javascript:a">x</mi></math><mrow href="javascript:b"><mi>y</mi></mrow></math>',
+            '<math><math><mi href="unsafe:javascript:a">x</mi></math><mrow href="unsafe:javascript:b"><mi>y</mi></mrow></math>',
+            ['javascript'],
+        ];
+
         yield 'javascript scheme on svg descendant href' => [
             '<svg><a href="javascript:alert(\'XSS\')">x</a></svg>',
             '<svg><a href="unsafe:javascript:alert(\'XSS\')">x</a></svg>',
@@ -694,5 +699,103 @@ HTML
         self::assertCount(0, $handlers);
         self::assertCount(0, $scripts);
         self::assertCount(0, $markupInAttributes);
+    }
+
+    public function testSanitizingWhenLinksInNestedMathTakesReasonableTime(): void
+    {
+        $sanitize = new Sanitize();
+        $sanitize->set_registry(new Registry());
+        $input = str_repeat('<math>', 200) . str_repeat('<a href="javascript:x"></a>', 20000);
+        $start = hrtime(true);
+        $result = $sanitize->sanitize($input, \SimplePie\SimplePie::CONSTRUCT_HTML);
+        self::assertLessThan(5.0, (hrtime(true) - $start) / 1e9);
+        self::assertStringNotContainsString('href="javascript:', $result);
+    }
+
+    public function testSanitizeWhenRawTextElementsAreNestedKeepsTheirTextOnce(): void
+    {
+        $sanitize = new Sanitize();
+        $sanitize->set_registry(new Registry());
+        $sanitize->strip_htmltags = [];
+        $depth = 200;
+        $text = str_repeat('OKText.', 160);
+        $input = '<noscript>' . str_repeat('<noscript>' . $text, $depth) . str_repeat('</noscript>', $depth) . '</noscript>';
+        $start = hrtime(true);
+        $result = $sanitize->sanitize($input, \SimplePie\SimplePie::CONSTRUCT_HTML);
+        self::assertLessThan(2.0, (hrtime(true) - $start) / 1e9);
+        self::assertSame('<noscript>' . str_repeat($text, $depth) . '</noscript>', $result);
+    }
+
+    public function testXhtmlConstructsWithoutContentNodeHaveNoContent(): void
+    {
+        $sanitize = new Sanitize();
+        $sanitize->set_registry(new Registry());
+        foreach (['<bo<body>dy hidden data-str-confirm="x">', '<body hidden x', '<ht<html>ml dir="rtl">', '<frameset>', '<script></script>'] as $html) {
+            self::assertSame('', $sanitize->sanitize($html, \SimplePie\SimplePie::CONSTRUCT_XHTML));
+        }
+
+        $simplePie = new \SimplePie\SimplePie();
+        $simplePie->enable_cache(false);
+        $simplePie->set_raw_data('<feed xmlns="http://www.w3.org/2005/Atom"><title>F</title><entry><id>1</id>' .
+            '<content type="XHTML">&lt;bo&lt;body&gt;dy hidden&gt;</content></entry></feed>');
+        self::assertTrue($simplePie->init());
+        $item = $simplePie->get_item(0);
+        self::assertNotNull($item);
+        self::assertNull($item->get_content());
+    }
+
+    /**
+     * @return iterable<string,array{string}>
+     */
+    public static function provideTreesNotParsedBack(): iterable
+    {
+        yield 'button in removed object' => ['<button><div><object><button></button></object></div></button>'];
+        yield 'heading in removed font' => ['<h1><div><h1><font><h1></h1></font></h1></div></h1>'];
+        yield 'link moved out of table' => ['<a href="https://example.net/a"><article><table><a href="https://example.net/b">b</a></table></article></a>'];
+    }
+
+    /**
+     * @dataProvider provideTreesNotParsedBack
+     */
+    public function testSanitizeHtmlWhenTreeIsNotParsedBackStaysInItsContainer(string $input): void
+    {
+        if (!\SimplePie\Parser::has_native_html5()) {
+            self::markTestSkipped('Requires the native HTML5 parser');
+        }
+        $sanitize = new Sanitize();
+        $sanitize->set_registry(new Registry());
+        // Note: `object` and `font` are intentionally disallowed so unwrapping them is exercised
+        $sanitize->allowed_html_elements_with_attributes([
+            'a' => ['href'], 'article' => [], 'button' => [], 'div' => [], 'h1' => [], 'p' => [], 'table' => [],
+        ]);
+        $sanitized = $sanitize->sanitize('<p>before</p>' . $input . '<p>after</p>', \SimplePie\SimplePie::CONSTRUCT_HTML);
+        self::assertStringStartsWith('<p>before</p>', $sanitized);
+        self::assertStringEndsWith('<p>after</p>', $sanitized);
+        $document = \Dom\HTMLDocument::createFromString('<!DOCTYPE html><main><div class="box">' . $sanitized . '</div></main>', \LIBXML_NOERROR);
+        $main = $document->querySelector('main');
+        self::assertInstanceOf(\Dom\Element::class, $main);
+        self::assertSame('<main><div class="box">' . $sanitized . '</div></main>', $document->saveHTML($main));
+    }
+
+    public function testSanitizeHtmlEdgeCasesForReparseCheck(): void
+    {
+        $sanitize = new Sanitize();
+        $sanitize->set_registry(new Registry());
+        self::assertStringEndsWith(
+            '<p>After</p>',
+            $sanitize->sanitize('<button><div><object><button>OK</button></object></div></button><p>After</p>', \SimplePie\SimplePie::CONSTRUCT_XHTML)
+        );
+
+        if (!\SimplePie\Parser::has_native_html5()) {
+            return;
+        }
+        $sanitize->allowed_html_elements_with_attributes(['pre' => [], 'textarea' => [], 'p' => [], 'b' => []]);
+        $html = "<pre>\n\n\n\n\n\n\n\ncode</pre><textarea>\n\ntext</textarea><p><b>after</b></p>";
+        self::assertStringEndsWith("\ncode</pre><textarea>\ntext</textarea><p><b>after</b></p>", $sanitize->sanitize($html, \SimplePie\SimplePie::CONSTRUCT_HTML));
+
+        // Exceeding MAX_PASSES (e.g. stripping implied `<tbody>`) terminates and falls back to escaped plain text
+        $sanitize->allowed_html_elements_with_attributes(['p' => [], 'table' => [], 'tr' => [], 'td' => []]);
+        $nonConverging = '<p>before</p><table><tr><td>&lt;ok&gt;</td></tr></table><p>after</p>';
+        self::assertSame('before&lt;ok&gt;after', $sanitize->sanitize($nonConverging, \SimplePie\SimplePie::CONSTRUCT_HTML));
     }
 }
