@@ -65,6 +65,14 @@ class Parser implements RegistryAware
     }
 
     /**
+     * @return bool True if the native HTML5 parser is available (requires PHP 8.4+), false otherwise (uses a polyfill).
+     */
+    public static function has_native_html5(): bool
+    {
+        return class_exists(\Dom\HTMLDocument::class, false) && get_parent_class(\Dom\HTMLDocument::class) !== \DOMDocument::class;
+    }
+
+    /**
      * @return bool
      */
     public function parse(string &$data, string $encoding, string $url = '')
@@ -650,7 +658,7 @@ class Parser implements RegistryAware
         $space = '[\\x09\\x0A\\x0D\\x20]';
         $literal = '"[^"]*+"|\'[^\']*+\'';
         $comment = '<!--[^-]*+(?:-[^-]++)*+-->';
-        $entity = '<!ENTITY' . $space . '++[^\\s%&;"\'<>]++' . $space . '++(' . $literal . ')' . $space . '*+>';
+        $entity = '<!ENTITY' . $space . '++([^\\s%&;"\'<>]++)' . $space . '++(' . $literal . ')' . $space . '*+>';
         // Element declarations, and attribute declarations that give no default value
         $other = '<!(?:ELEMENT|ATTLIST)' . $space . '[^%"\'<>]*+>';
         // Root element name, optionally followed by an external identifier
@@ -661,31 +669,37 @@ class Parser implements RegistryAware
         }
         // Each declaration is matched in turn, and the end of the DOCTYPE must come right after the last one
         $offset = strlen($matches[0]);
-        if (preg_match_all('/\\G(?:' . $space . '++|' . $comment . '|' . $entity . '|' . $other . ')/', $data, $declarations, 0, $offset) === false) {
-            return false;
-        }
-        $offset += strlen(implode('', $declarations[0]));
-        if (preg_match('/\\G\\]' . $space . '*+>/', $data, $matches, 0, $offset) !== 1) {
-            return false;
-        }
-
-        $longest = 0;
-        foreach ($declarations[1] as $value) {
+        $declaration = '/\\G(?:' . $space . '++|' . $comment . '|' . $entity . '|' . $other . ')/';
+        $lengths = [];
+        while (preg_match($declaration, $data, $matches, 0, $offset) === 1) {
+            $offset += strlen($matches[0]);
+            if (!isset($matches[2])) {
+                continue;
+            }
+            $value = $matches[2];
             // An entity may refer neither to a parameter entity nor to any entity but the predefined ones,
             // not even with its & written as a character reference (the standard `&#38;#38;` and `&#38;#60;` excepted)
             if (preg_match('/%|&(?!(?:#\\w++|amp|lt|gt|quot|apos);)|&#(?:0*38|[xX]0*26);(?!#)/', $value) !== 0) {
                 return false;
             }
-            $longest = max($longest, strlen($value));
+            $name = $matches[1];
+            $lengths[$name] = max($lengths[$name] ?? 0, strlen($value));
+        }
+        if (preg_match('/\\G\\]' . $space . '*+>/', $data, $matches, 0, $offset) !== 1) {
+            return false;
         }
 
-        // A reference anywhere in the document expands to one entity at most, unless it is to a character or to a predefined entity
-        $references = substr_count($data, '&') - substr_count($data, '&#');
-        foreach (['&amp;', '&lt;', '&gt;', '&quot;', '&apos;'] as $predefined) {
-            $references -= substr_count($data, $predefined);
-        }
         // The fixed allowance and the amplification factor are those of recent libxml2 versions
-        return $longest * $references <= max(1000000, 5 * strlen($data));
+        $remaining = max(1000000, 5 * strlen($data));
+        // Charge each reference for its own declaration, not the longest (possibly unused) one.
+        while (($found = preg_match('/&([^&;\\s<>]++);/', $data, $matches, PREG_OFFSET_CAPTURE, $offset)) === 1) {
+            $offset = $matches[0][1] + strlen($matches[0][0]);
+            $remaining -= $lengths[$matches[1][0]] ?? 0;
+            if ($remaining < 0) {
+                return false;
+            }
+        }
+        return $found === 0;
     }
 
     private static function declare_html_entities(): string

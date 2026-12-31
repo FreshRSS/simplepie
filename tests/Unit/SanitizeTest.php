@@ -8,7 +8,6 @@ declare(strict_types=1);
 namespace SimplePie\Tests\Unit;
 
 use PHPUnit\Framework\TestCase;
-use SimplePie\Misc;
 use SimplePie\Registry;
 use SimplePie\Sanitize;
 
@@ -49,7 +48,7 @@ HTML
      */
     public function testSanitizeHtml5TagClosingCompliance(): void
     {
-        if (!class_exists('Dom\HTMLDocument') || get_parent_class('Dom\HTMLDocument') === \DOMDocument::class) {
+        if (!\SimplePie\Parser::has_native_html5()) {
             self::markTestSkipped('Requires the HTML5 parser of a native `Dom\HTMLDocument` (PHP 8.4+)');
         }
         $sanitize = new Sanitize();

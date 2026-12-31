@@ -407,8 +407,7 @@ class CompatDomTest extends TestCase
     }
 
     /**
-     * The legacy serialiser emits an end tag for void elements such as `<source>`, and the polyfill must drop:
-     * such a stray `</source>` would otherwise close its `<audio>` container in a Web browser.
+     * The polyfill must drop the end tag emitted by the legacy serialiser for `<source>`.
      */
     public function testSaveHtmlWhenVoidElement_hasNoEndTag(): void
     {
@@ -427,16 +426,16 @@ class CompatDomTest extends TestCase
      */
     public function testSaveHtmlWhenManyVoidElementNamesInAttribute_takesLinearTime(): void
     {
-        if (class_exists(\Dom\HTMLDocument::class) && get_parent_class(\Dom\HTMLDocument::class) !== \DOMDocument::class) {
-            self::markTestSkipped('The legacy serialiser and the cleanup of its output only exist under PHP < 8.4');
+        if (\SimplePie\Parser::has_native_html5()) {
+            self::markTestSkipped('Requires the legacy DOM polyfill');
         }
         $html = '<p title="<!-- ' . str_repeat('<br', 100000) . ' -->">Hello</p>';
         $document = \Dom\HTMLDocument::createFromString($html, \LIBXML_NOERROR);
         $p = $document->getElementsByTagName('p')->item(0);
         self::assertInstanceOf(\Dom\Element::class, $p);
-        $start = microtime(true);
+        $start = hrtime(true);
         $saved = $document->saveHtml($p);
-        self::assertLessThan(2.0, microtime(true) - $start);
+        self::assertLessThan(2.0, (hrtime(true) - $start) / 1e9);
         self::assertStringContainsString('Hello</p>', $saved);
     }
 }

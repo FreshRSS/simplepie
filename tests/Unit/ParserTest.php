@@ -331,9 +331,10 @@ class ParserTest extends TestCase
         self::assertSame('Example © Ltd', self::parseDescription('<!DOCTYPE rss [<!ENTITY co "Example &#169; Ltd">]>', '<description x="&co;">&co;</description>'));
         self::assertSame(50000 * 3, strlen(self::parseDescription(
             '<!DOCTYPE rss PUBLIC "-//Example//DTD RSS//EN" "https://example.net/rss[1].dtd" [' .
-            "\n<!ELEMENT rss (channel)>\n<!ATTLIST rss version CDATA #REQUIRED>\n<!-- comment -->\n<!ENTITY sep '&#95;'>\n]>",
+            "\n<!ELEMENT rss (channel)>\n<!ATTLIST rss version CDATA #REQUIRED>\n<!-- comment -->\n<!ENTITY sep '&#95;'>" .
+            '<!ENTITY unused "' . str_repeat('A', 1000) . '">]>',
             '<description>' . str_repeat('a&sep;b', 50000) . '</description>'
-        ) ?? ''), 'Many references to a short entity');
+        ) ?? ''), 'Many references to a short entity with a longer unused declaration');
         self::assertSame(5 * 50000, strlen(self::parseDescription(
             '<!DOCTYPE rss [<!ENTITY a "' . str_repeat('A', 50000) . '">]>',
             '<description>' . str_repeat('&a;', 5) . '</description>'

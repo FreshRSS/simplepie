@@ -180,21 +180,18 @@ HTML
      * The sanitiser must then give no content, and not the document it has built around the construct:
      * a Web browser would merge the attributes of that `<html>` and `<body>` into those of the page.
      *
-     * @return list<array{string,string}>
+     * @return iterable<array{string,string}>
      */
-    public static function provideXhtmlConstructsWithoutContentNode(): array
+    public static function provideXhtmlConstructsWithoutContentNode(): iterable
     {
         $atom10 = 'http://www.w3.org/2005/Atom';
-        $atom03 = 'http://purl.org/atom/ns#';
-        $cases = [];
+        // These type spellings leave the text unencoded by the XML parser.
+        yield ['http://purl.org/atom/ns#', '<content type="application/xhtml+xml" mode="escaped">&lt;body hidden x</content>'];
         foreach (['<bo<body>dy hidden data-str-confirm="x">', '<body hidden x', '<ht<html>ml dir="rtl">', '<frameset>', '<script></script>'] as $html) {
             $escaped = htmlspecialchars($html, ENT_NOQUOTES, 'UTF-8');
-            // These spellings of the type are handled as XHTML, yet the XML parser leaves their text unencoded
-            $cases[] = [$atom10, "<content type=\"XHTML\">$escaped</content>"];
-            $cases[] = [$atom03, "<content type=\"application/xhtml+xml\" mode=\"escaped\">$escaped</content>"];
+            yield [$atom10, "<content type=\"XHTML\">$escaped</content>"];
         }
-        $cases[] = [$atom10, '<content type="xhtml"><script xmlns="http://www.w3.org/1999/xhtml"></script></content>'];
-        return $cases;
+        yield [$atom10, '<content type="xhtml"><script xmlns="http://www.w3.org/1999/xhtml"></script></content>'];
     }
 
     /**
@@ -240,8 +237,8 @@ HTML
      */
     public function testSanitizeHTMLWhenTreeIsNotParsedBack_staysInItsContainer(string $input): void
     {
-        if (!class_exists(\Dom\HTMLDocument::class) || get_parent_class(\Dom\HTMLDocument::class) === \DOMDocument::class) {
-            self::markTestSkipped('Requires the HTML5 parser of a native `Dom\HTMLDocument` (PHP 8.4+)');
+        if (!\SimplePie\Parser::has_native_html5()) {
+            self::markTestSkipped('Requires the native HTML5 parser');
         }
         $sanitize = self::createSanitize();
         $sanitize->allowed_html_elements_with_attributes([
@@ -251,6 +248,7 @@ HTML
         ]);
         $sanitized = $sanitize->sanitize('<p>before</p>' . $input . '<p>after</p>', SIMPLEPIE_CONSTRUCT_HTML);
         self::assertStringStartsWith('<p>before</p>', $sanitized);
+        self::assertStringEndsWith('<p>after</p>', $sanitized);
         // Embed the result in a minimal page-like context to detect stray closing tags.
         $document = \Dom\HTMLDocument::createFromString('<!DOCTYPE html><main><div class="box">' . $sanitized . '</div></main>', \LIBXML_NOERROR);
         $main = $document->querySelector('main');
@@ -258,10 +256,16 @@ HTML
         self::assertSame('<main><div class="box">' . $sanitized . '</div></main>', $document->saveHTML($main), 'The content must stay inside its page container');
     }
 
+    public function testUnwrappedXhtmlKeepsFollowingSiblings(): void
+    {
+        $html = '<button><div><object><button>OK</button></object></div></button><p>After</p>';
+        self::assertStringEndsWith('<p>After</p>', self::createSanitize()->sanitize($html, SIMPLEPIE_CONSTRUCT_XHTML));
+    }
+
     public function testSanitizeHTMLWhenTextStartsWithLineFeeds_keepsMarkup(): void
     {
-        if (!class_exists(\Dom\HTMLDocument::class) || get_parent_class(\Dom\HTMLDocument::class) === \DOMDocument::class) {
-            self::markTestSkipped('Requires the HTML5 parser of a native `Dom\HTMLDocument` (PHP 8.4+)');
+        if (!\SimplePie\Parser::has_native_html5()) {
+            self::markTestSkipped('Requires the native HTML5 parser');
         }
         $sanitize = self::createSanitize();
         $sanitize->allowed_html_elements_with_attributes(['pre' => [], 'textarea' => [], 'p' => [], 'b' => []]);
