@@ -75,6 +75,16 @@ class Sanitize implements RegistryAware
      * @var NameFilter
      */
     private $cache_namefilter;
+
+    /**
+     * Maximum times `sanitize()` re-sanitizes content that a Web browser would not read back into the same tree,
+     * before giving up on the markup of the content and keeping only its text.
+     */
+    private const MAX_PASSES = 4;
+
+    /** @var int Number of nested `sanitize()` calls through the re-sanitize path */
+    private $passes = 0;
+
     /** @var int */
     public $timeout = 10;
     /** @var string */
@@ -552,6 +562,34 @@ class Sanitize implements RegistryAware
                     }
                 }
 
+                // Removing a content-keeping element can reveal nesting that the HTML parser simplifies when the markup is read back
+                // (e.g. two nested `<button>`s, once the `<object>` between them was removed), which then scatters parts of the article into other elements of the Web page.
+                // In that case, re-sanitize what the Web browser would read, a bounded number of times, else give up on the markup and keep only the text.
+                $body = $document->getElementsByTagName('body')->item(0);
+                $content = $body !== null ? $body->firstChild : null;
+                // Native HTML5 parser only, not the `Dom\` polyfill of PHP < 8.4, which extends `\DOMDocument` and does not parse like a Web browser
+                if (class_exists(\Dom\HTMLDocument::class, false)
+                    && get_parent_class(\Dom\HTMLDocument::class) !== \DOMDocument::class
+                    && $content instanceof \Dom\Element) {
+                    $html = $content->localName === 'div' ? $content->innerHTML : $document->saveHtml($content);
+                    if (!$this->parses_back($html)) {
+                        if ($this->passes < self::MAX_PASSES) {
+                            $this->passes++;
+                            try {
+                                return $this->sanitize($html, \SimplePie\SimplePie::CONSTRUCT_HTML, $base);
+                            } finally {
+                                $this->passes--;
+                            }
+                        }
+                        $text = $document->createTextNode($content->textContent ?? '');
+                        if ($content->localName === 'div') {
+                            $content->replaceChildren($text);
+                        } else {
+                            $content->replaceWith($text);
+                        }
+                    }
+                }
+
                 // Replace relative URLs and blocks disallowed URI schemes (protocols)
                 foreach ($this->replace_url_attributes as $element => $attributes) {
                     $this->replace_urls($document, $element, $attributes);
@@ -562,7 +600,7 @@ class Sanitize implements RegistryAware
                 if ($this->disallowed_uri_schemes !== []
                     && ($document->getElementsByTagName('math')->length > 0
                         || $document->getElementsByTagName('svg')->length > 0)) {
-                    $this->block_disallowed_schemes_in_descendants($xpath);
+                    $this->block_disallowed_schemes_in_descendants($document);
                 }
 
                 // If image handling (caching, etc.) is enabled, cache and rewrite all the image tags.
@@ -636,6 +674,26 @@ class Sanitize implements RegistryAware
     }
 
     /**
+     * Tell whether a Web browser reading the given markup as the content of a Web page would build the same HTML
+     * as the serialization the markup comes from. Otherwise, e.g. `<button><div><button></button></div></button>`
+     * stays in the article, but its second `<button>` would close, for the Web browser, the first one, which the article
+     * content is inside, and scatter the rest of the article outside of it.
+     * Only meaningful with the native `Dom\HTMLDocument` of PHP 8.4+, whose parser matches Web browsers,
+     * unlike the legacy parser of PHP < 8.4 and its polyfill.
+     */
+    private function parses_back(string $html): bool
+    {
+        // As a Web browser would read the markup in the middle of the Web page: UTF-8, rather than trusting a `<meta charset>`
+        $document = \Dom\HTMLDocument::createFromString('<!DOCTYPE html><html><head></head><body><div>' . $html . '</div></body></html>', \LIBXML_NOERROR, 'UTF-8');
+        $div = $document->getElementsByTagName('body')->item(0)?->firstElementChild;
+        if (!$div instanceof \Dom\Element) {
+            return false;
+        }
+        // `saveHtml()` puts line feeds around e.g. the content of `<pre>`, which serialization of the read-back tree keeps
+        return str_replace(["\r", "\n"], '', $div->innerHTML) === str_replace(["\r", "\n"], '', $html);
+    }
+
+    /**
      * Elements whose content is read by Web browsers as text up to their first matching end tag,
      * whereas HTML parsers may build child elements in them: all of them in the legacy libxml2
      * parser (under PHP 8.4), and `<noscript>` in `Dom\HTMLDocument`, because server-side
@@ -675,6 +733,15 @@ class Sanitize implements RegistryAware
         /** @var \Dom\NodeList<\Dom\Element> */
         $elements = $xpath->query('//*[self::xh:' . implode(' or self::xh:', self::RAW_TEXT_ELEMENTS) . '][node()]');
         foreach ($elements as $element) {
+            // Flattening the outermost element already removes all its descendant elements,
+            // so the descendants may be left to it rather than flattened one by one:
+            // flattening N nested copies separately copies their text N times, whereas flattening the outermost one is enough.
+            for ($ancestor = $element->parentNode; $ancestor !== null; $ancestor = $ancestor->parentNode) {
+                if ($ancestor instanceof \Dom\Element
+                    && in_array($ancestor->localName, self::RAW_TEXT_ELEMENTS, true)) {
+                    continue 2;
+                }
+            }
             $text = $element->textContent;
             while (($child = $element->firstChild) !== null) {
                 // This also removes comments and processing instructions, which `textContent` omits
@@ -887,28 +954,47 @@ class Sanitize implements RegistryAware
      *
      * This handles MathML and SVG elements which permit href on arbitrary descendant elements
      * For SVG, also checks xlink:href attribute.
+     *
+     * @param \Dom\Document|\DOMDocument $document
      */
-    private function block_disallowed_schemes_in_descendants(\Dom\XPath $xpath): void
+    private function block_disallowed_schemes_in_descendants($document): void
     {
-        // NB: SVG and MathML elements are parsed into their own namespaces
-        // (cf. the `registerNamespace()` calls above).
         // Note: content is parsed via the HTML5 parser, which does not namespace-process attributes
-        $elements = $xpath->query('.//*[self::mml:math or self::svg:svg]/descendant-or-self::*[@href or @*[name()="xlink:href"]]');
-        foreach ($elements as $element) {
-            if ($element instanceof \DOMElement || $element instanceof \Dom\Element) {
-                if ($element->hasAttribute('href')) {
-                    $href = $element->getAttribute('href') ?? '';
+        // A single pass over the DOM, in document order. Querying the descendants of every `<math>` and `<svg>`
+        // with XPath would reach an element once for each such ancestor, which does not scale for `<math><math>...`
+        $root = null; // The outermost `<math>` or `<svg>` enclosing the current node, or `null` outside of any
+        $node = $document->documentElement;
+        while ($node !== null) {
+            if ($node instanceof \Dom\Element) {
+                if ($root === null && in_array($node->localName, ['math', 'svg'], true)) {
+                    $root = $node;
+                }
+                if ($root !== null && $node->hasAttribute('href')) {
+                    $href = $node->getAttribute('href') ?? '';
                     if (!$this->is_allowed_scheme($href)) {
-                        $element->setAttribute('href', 'unsafe:' . $href);
+                        $node->setAttribute('href', 'unsafe:' . $href);
                     }
                 }
-                if ($element->hasAttribute('xlink:href')) {
-                    $href = $element->getAttribute('xlink:href') ?? '';
+                if ($root !== null && $node->hasAttribute('xlink:href')) {
+                    $href = $node->getAttribute('xlink:href') ?? '';
                     if (!$this->is_allowed_scheme($href)) {
-                        $element->setAttribute('xlink:href', 'unsafe:' . $href);
+                        $node->setAttribute('xlink:href', 'unsafe:' . $href);
                     }
                 }
             }
+            // Move on in document order: down to the first child if there is one,
+            // otherwise to the next sibling of the nearest ancestor-or-self having one
+            $next = $node->firstChild;
+            while ($next === null && $node !== null) {
+                if ($node === $root) {
+                    $root = null;
+                }
+                $next = $node->nextSibling;
+                if ($next === null) {
+                    $node = $node->parentNode;
+                }
+            }
+            $node = $next;
         }
     }
 

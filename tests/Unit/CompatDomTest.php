@@ -405,4 +405,38 @@ class CompatDomTest extends TestCase
         self::assertInstanceOf(\Dom\HTMLElement::class, $br);
         self::assertNull($br->firstElementChild);
     }
+
+    /**
+     * The legacy serialiser emits an end tag for void elements such as `<source>`, and the polyfill must drop:
+     * such a stray `</source>` would otherwise close its `<audio>` container in a Web browser.
+     */
+    public function testSaveHtmlWhenVoidElement_hasNoEndTag(): void
+    {
+        $document = \Dom\HTMLDocument::createFromString(
+            '<audio><source src="https://example.net/a.mp3" type="audio/mpeg"></audio>',
+            \LIBXML_NOERROR
+        );
+        $audio = $document->getElementsByTagName('audio')->item(0);
+        self::assertInstanceOf(\Dom\Element::class, $audio);
+        self::assertSame('<audio><source src="https://example.net/a.mp3" type="audio/mpeg"></audio>', $document->saveHtml($audio));
+    }
+
+    /**
+     * On PHP < 8.4, the legacy serialiser writes `<!-- -->` inside an attribute value unescaped,
+     * and cleaning up its output must stay linear when many raw `<br` come before the next `>`.
+     */
+    public function testSaveHtmlWhenManyVoidElementNamesInAttribute_takesLinearTime(): void
+    {
+        if (class_exists(\Dom\HTMLDocument::class) && get_parent_class(\Dom\HTMLDocument::class) !== \DOMDocument::class) {
+            self::markTestSkipped('The legacy serialiser and the cleanup of its output only exist under PHP < 8.4');
+        }
+        $html = '<p title="<!-- ' . str_repeat('<br', 100000) . ' -->">Hello</p>';
+        $document = \Dom\HTMLDocument::createFromString($html, \LIBXML_NOERROR);
+        $p = $document->getElementsByTagName('p')->item(0);
+        self::assertInstanceOf(\Dom\Element::class, $p);
+        $start = microtime(true);
+        $saved = $document->saveHtml($p);
+        self::assertLessThan(2.0, microtime(true) - $start);
+        self::assertStringContainsString('Hello</p>', $saved);
+    }
 }

@@ -624,9 +624,68 @@ class Parser implements RegistryAware
     {
         // Strip DOCTYPE except if containing an [internal subset]
         $data = preg_replace('/^\\s*<!DOCTYPE\\s[^>\\[\\]]*>\s*/', '', $data) ?? $data;
-        // Declare HTML entities only if no remaining DOCTYPE
-        $doctype = preg_match('/^\\s*<!DOCTYPE\\s/', $data) ? '' : self::declare_html_entities();
-        return $doctype . $data;
+        if (preg_match('/^\\s*<!DOCTYPE\\s/', $data)) {
+            if (self::is_safe_doctype($data)) {
+                return $data;
+            }
+            // Strip as well a DOCTYPE whose [internal subset] might let the XML parser grow the document without bound
+            $doctype = '<!DOCTYPE\\s(?:[^"\'>\\[\\]]++|"[^"]*+"|\'[^\']*+\')*+(?:\\[[^\\]]*+(?:\\](?!\\s*>)[^\\]]*+)*+\\]\\s*)?>';
+            $data = preg_replace('/^\\s*' . $doctype . '\\s*/', '', $data) ?? $data;
+        }
+        // No DOCTYPE is left at this point, so declare the HTML entities.
+        // A DOCTYPE that could not be stripped would then be a second one, which the XML parser rejects
+        return self::declare_html_entities() . $data;
+    }
+
+    /**
+     * Tell whether the [internal subset] of the DOCTYPE at the start of the document is unable to make the XML parser
+     * need much more memory than the document itself takes (as a "billion laughs" attack does),
+     * something the XML parser does not reliably prevent on its own (and even less with `XML_OPTION_PARSE_HUGE`).
+     * Only plain entities are allowed, because the size of their expansion can be computed before parsing:
+     * no entity referring to another one, no parameter entity, no external entity, no default attribute.
+     */
+    private static function is_safe_doctype(string $data): bool
+    {
+        // Read as the XML parser reads (any character may appear in a quoted literal), so that no declaration goes unseen
+        $space = '[\\x09\\x0A\\x0D\\x20]';
+        $literal = '"[^"]*+"|\'[^\']*+\'';
+        $comment = '<!--[^-]*+(?:-[^-]++)*+-->';
+        $entity = '<!ENTITY' . $space . '++[^\\s%&;"\'<>]++' . $space . '++(' . $literal . ')' . $space . '*+>';
+        // Element declarations, and attribute declarations that give no default value
+        $other = '<!(?:ELEMENT|ATTLIST)' . $space . '[^%"\'<>]*+>';
+        // Root element name, optionally followed by an external identifier
+        $doctype = '<!DOCTYPE' . $space . '++[^\\s"\'<>\\[\\]]++' .
+            '(?:' . $space . '++(?:SYSTEM|PUBLIC' . $space . '++(?:' . $literal . '))' . $space . '++(?:' . $literal . '))?+' . $space . '*+';
+        if (preg_match('/^' . $space . '*+' . $doctype . '\\[/', $data, $matches) !== 1) {
+            return false;
+        }
+        // Each declaration is matched in turn, and the end of the DOCTYPE must come right after the last one
+        $offset = strlen($matches[0]);
+        if (preg_match_all('/\\G(?:' . $space . '++|' . $comment . '|' . $entity . '|' . $other . ')/', $data, $declarations, 0, $offset) === false) {
+            return false;
+        }
+        $offset += strlen(implode('', $declarations[0]));
+        if (preg_match('/\\G\\]' . $space . '*+>/', $data, $matches, 0, $offset) !== 1) {
+            return false;
+        }
+
+        $longest = 0;
+        foreach ($declarations[1] as $value) {
+            // An entity may refer neither to a parameter entity nor to any entity but the predefined ones,
+            // not even with its & written as a character reference (the standard `&#38;#38;` and `&#38;#60;` excepted)
+            if (preg_match('/%|&(?!(?:#\\w++|amp|lt|gt|quot|apos);)|&#(?:0*38|[xX]0*26);(?!#)/', $value) !== 0) {
+                return false;
+            }
+            $longest = max($longest, strlen($value));
+        }
+
+        // A reference anywhere in the document expands to one entity at most, unless it is to a character or to a predefined entity
+        $references = substr_count($data, '&') - substr_count($data, '&#');
+        foreach (['&amp;', '&lt;', '&gt;', '&quot;', '&apos;'] as $predefined) {
+            $references -= substr_count($data, $predefined);
+        }
+        // The fixed allowance and the amplification factor are those of recent libxml2 versions
+        return $longest * $references <= max(1000000, 5 * strlen($data));
     }
 
     private static function declare_html_entities(): string
