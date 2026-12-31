@@ -132,8 +132,7 @@ HTML
      */
     public function testSanitizingWhenLinksInNestedMath_takesReasonableTime(): void
     {
-        $sanitize = new SimplePie_Sanitize();
-        $sanitize->set_registry(new SimplePie_Registry());
+        $sanitize = self::createSanitize();
 
         $input = str_repeat('<math>', 200) . str_repeat('<a href="javascript:x"></a>', 20000);
         $start = hrtime(true);
@@ -147,8 +146,7 @@ HTML
      */
     public function testSanitizeBlocksDisallowedSchemesInsideMathAndSvg(): void
     {
-        $sanitize = new SimplePie_Sanitize();
-        $sanitize->set_registry(new SimplePie_Registry());
+        $sanitize = self::createSanitize();
         $result = $sanitize->sanitize(
             '<math><math><mi href="javascript:a">x</mi></math><mrow href="javascript:b"><mi>y</mi></mrow></math>' .
             '<svg><a xlink:href="javascript:c">z</a></svg>',
@@ -160,29 +158,12 @@ HTML
     }
 
     /**
-     * Flattening a raw text element already flattens the raw text elements nested in it:
-     * their text must be kept only once, and not once per level of nesting, which would cost memory or time.
+     * Raw text elements nested in one another keep their text exactly once, in the outermost one,
+     * and flattening them stays proportional to the size of the content.
      */
-    public function testSanitizeWhenRawTextElementsAreNested_flattensTheOutermostOnly(): void
+    public function testSanitizeWhenRawTextElementsAreNested_keepsTheirTextOnce(): void
     {
-        if (class_exists(\Dom\HTMLDocument::class) && get_parent_class(\Dom\HTMLDocument::class) !== \DOMDocument::class) {
-            self::markTestSkipped('Only the legacy (libxml) HTML parser nests raw text elements, such as `<noscript>`');
-        }
-        $sanitize = new SimplePie_Sanitize();
-        $sanitize->set_registry(new SimplePie_Registry());
-        $sanitize->strip_htmltags = [];
-        $result = $sanitize->sanitize('<noscript>a<noscript>b<noscript>c</noscript>d</noscript>e</noscript>', SIMPLEPIE_CONSTRUCT_HTML);
-        self::assertSame('<noscript>abcde</noscript>', $result);
-    }
-
-    /**
-     * Flattening deeply nested raw text elements must stay proportional to the size of the content:
-     * flattening each level separately would copy the text once more per level of nesting.
-     */
-    public function testSanitizeWhenRawTextElementsAreDeeplyNested_takesReasonableTime(): void
-    {
-        $sanitize = new SimplePie_Sanitize();
-        $sanitize->set_registry(new SimplePie_Registry());
+        $sanitize = self::createSanitize();
         $sanitize->strip_htmltags = [];
         // Balanced nesting, shallow enough for the legacy parser not to truncate it
         $depth = 200;
@@ -191,7 +172,7 @@ HTML
         $start = hrtime(true);
         $result = $sanitize->sanitize($input, SIMPLEPIE_CONSTRUCT_HTML);
         self::assertLessThan(2.0, (hrtime(true) - $start) / 1e9);
-        self::assertSame($depth * substr_count($text, 'OKText.'), substr_count($result, 'OKText.'), 'The text of each level must be kept exactly once');
+        self::assertSame('<noscript>' . str_repeat($text, $depth) . '</noscript>', $result);
     }
 
     /**
@@ -259,11 +240,10 @@ HTML
      */
     public function testSanitizeHTMLWhenTreeIsNotParsedBack_staysInItsContainer(string $input): void
     {
-        if (PHP_VERSION_ID < 80400 || get_parent_class(\Dom\HTMLDocument::class) === \DOMDocument::class) {
+        if (!class_exists(\Dom\HTMLDocument::class) || get_parent_class(\Dom\HTMLDocument::class) === \DOMDocument::class) {
             self::markTestSkipped('Requires the HTML5 parser of a native `Dom\HTMLDocument` (PHP 8.4+)');
         }
-        $sanitize = new SimplePie_Sanitize();
-        $sanitize->set_registry(new SimplePie_Registry());
+        $sanitize = self::createSanitize();
         $sanitize->allowed_html_elements_with_attributes([
             'a' => ['href'], 'applet' => [], 'article' => [], 'button' => [], 'dd' => [], 'div' => [],
             'dl' => [], 'font' => [], 'form' => [], 'h1' => [], 'listing' => [], 'object' => [],
@@ -275,21 +255,26 @@ HTML
         $document = \Dom\HTMLDocument::createFromString('<!DOCTYPE html><main><div class="box">' . $sanitized . '</div></main>', \LIBXML_NOERROR);
         $main = $document->querySelector('main');
         self::assertInstanceOf(\Dom\Element::class, $main);
-        self::assertSame('<main><div class="box">' . $sanitized . '</div></main>', $document->saveHTML($main));
-        self::assertNull($main->nextSibling, 'The content must stay inside its page container');
+        self::assertSame('<main><div class="box">' . $sanitized . '</div></main>', $document->saveHTML($main), 'The content must stay inside its page container');
     }
 
     public function testSanitizeHTMLWhenTextStartsWithLineFeeds_keepsMarkup(): void
     {
-        if (PHP_VERSION_ID < 80400 || get_parent_class(\Dom\HTMLDocument::class) === \DOMDocument::class) {
+        if (!class_exists(\Dom\HTMLDocument::class) || get_parent_class(\Dom\HTMLDocument::class) === \DOMDocument::class) {
             self::markTestSkipped('Requires the HTML5 parser of a native `Dom\HTMLDocument` (PHP 8.4+)');
         }
-        $sanitize = new SimplePie_Sanitize();
-        $sanitize->set_registry(new SimplePie_Registry());
+        $sanitize = self::createSanitize();
         $sanitize->allowed_html_elements_with_attributes(['pre' => [], 'textarea' => [], 'p' => [], 'b' => []]);
         // HTML parsers drop the first line feed of these elements, which must not count as a tree that is not parsed back
         $html = "<pre>\n\n\n\n\n\n\n\ncode</pre><textarea>\n\ntext</textarea><p><b>after</b></p>";
         $sanitized = $sanitize->sanitize($html, SIMPLEPIE_CONSTRUCT_HTML);
         self::assertStringEndsWith("\ncode</pre><textarea>\ntext</textarea><p><b>after</b></p>", $sanitized);
+    }
+
+    private static function createSanitize(): SimplePie_Sanitize
+    {
+        $sanitize = new SimplePie_Sanitize();
+        $sanitize->set_registry(new SimplePie_Registry());
+        return $sanitize;
     }
 }

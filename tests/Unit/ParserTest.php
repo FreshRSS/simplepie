@@ -372,8 +372,10 @@ class ParserTest extends TestCase
         // would miss the nested entity `b`, hidden here by the quotes of the external identifier and of a comment
         $isSafeDoctype = new \ReflectionMethod(\SimplePie\Parser::class, 'is_safe_doctype');
         if (\PHP_VERSION_ID < 80100) {
+            // ReflectionMethod::setAccessible() is required before PHP 8.1, and deprecated since PHP 8.5.
             $isSafeDoctype->setAccessible(true);
-        }        self::assertFalse($isSafeDoctype->invoke(null, '<!DOCTYPE rss SYSTEM "[<!ENTITY x \'" [<!ENTITY a "AAAAAAAAAA">' .
+        }
+        self::assertFalse($isSafeDoctype->invoke(null, '<!DOCTYPE rss SYSTEM "[<!ENTITY x \'" [<!ENTITY a "AAAAAAAAAA">' .
             '<!ENTITY b "\'> <!-- &a;&a;&a;&a;&a;&a;&a;&a;&a;&a; --> <!ENTITY y \'"><!--\'> ]>-->]><rss><x y="&b;"/></rss>'), 'Hidden nested entities');
 
         // Such a feed still parses, with the HTML entities in place of the declarations of its own DOCTYPE
